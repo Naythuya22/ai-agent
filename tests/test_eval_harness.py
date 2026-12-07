@@ -28,9 +28,9 @@ class CasesFileTests(unittest.TestCase):
         cases = run_eval.load_cases()
         ids = [c["id"] for c in cases]
         self.assertEqual(len(ids), len(set(ids)), "case ids must be unique")
-        # Release 22: the 5 chat cases went with Chat Mode — 7 agent
-        # cases remain.
-        self.assertEqual(len(cases), 7)
+        # Release 22: the 5 chat cases went with Chat Mode; the agent
+        # set grew to 27 (A2 answer-quality coverage).
+        self.assertEqual(len(cases), 27)
         modes = {c["mode"] for c in cases}
         self.assertEqual(modes, {"agent"})
 

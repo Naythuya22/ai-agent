@@ -26,6 +26,8 @@ jobs:
         run: pip install -r requirements.txt
       - name: Backend suite (no model, no network needed)
         run: sh tests/run.sh
+      - name: Eval harness (stub, answer-quality gate)
+        run: python eval/run_eval.py --stub
 
   ui:
     runs-on: ubuntu-latest

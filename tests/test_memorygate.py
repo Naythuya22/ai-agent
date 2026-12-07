@@ -226,7 +226,11 @@ class HookIntegrationCase(MemoryGateBase):
             frames = list(mode._handle_cloud_stream())
             self.assertEqual(frames[-1][0], "end")
         finally:
+            # Manual setUp() registers cleanups (SessionStore factory,
+            # PROJECT_ROOT) that only run via doCleanups — tearDown alone
+            # leaves agent_mod.SessionStore patched and poisons later cases.
             rig.tearDown()
+            rig.doCleanups()
 
         owner_texts = " ".join(memorygate._evidence_texts("owner"))
         self.assertIn("ဒါအရေးကြီးတယ်", owner_texts)

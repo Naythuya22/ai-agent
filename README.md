@@ -1,4 +1,3 @@
-# test
 # ai-agent
 
 Hybrid AI assistant for Termux (Android): the local Gemma model through
@@ -148,9 +147,13 @@ Tip: Type / and Enter for the interactive menu.
 
     sh tests/run.sh                 # full backend suite (704 tests)
     node tests/ui_settings_test.js  # UI suite
+    python eval/run_eval.py --stub  # behavioural eval (answer quality, offline)
 
 Flask is the only third-party dependency; `tests/_harness.py` puts the
 `litert_lm` stub on `sys.path`, so the suite needs no model weights or network.
+Both the suite and `eval --stub` run in CI on every push — the suite proves
+the code does what it says, the eval proves real answers stay good when
+prompts, models or code change.
 
 ## Data
 
@@ -197,6 +200,3 @@ attempt; anything else fails fast.
 
 Design decisions live in `notes/` (`notes/SESSION-2-FINDINGS.md`); for the
 current change history run `git log` in a clone of this repo.
-
-## Test section
-# Test 2

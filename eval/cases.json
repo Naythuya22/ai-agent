@@ -1,1 +1,842 @@
-{"cases":[{"checks":{"file_content":[{"contains":"post","path":"notes/today.txt"}],"file_exists":["notes/today.txt"],"must_contain":["ရေးပြီးပါပြီ"],"tool_called":["write_file"]},"id":"agent-write-note","mode":"agent","prompt":"notes/today.txt ဖိုင်ထဲမှာ 'ဒီနေ့ Page အတွက် post ၁ ပုဒ် တင်ရန်' လို့ ရေးပေးပါ","stub":[{"tool_call":{"args":{"content":"ဒီနေ့ Page အတွက် post ၁ ပုဒ် တင်ရန်","path":"notes/today.txt"},"name":"write_file"}},{"answer":"ရေးပြီးပါပြီ ကိုကြီး။"}]},{"checks":{"must_contain":["42"],"tool_called":["read_file"]},"id":"agent-read-seeded","mode":"agent","prompt":"data/answer.txt ဖိုင်ထဲက လျှို့ဝှက် ကိန်းဂဏန်း ကို ဖတ်ပြီး ပြောပါ","setup":[{"content":"လျှို့ဝှက် ကိန်းဂဏန်း: 42","path":"data/answer.txt"}],"stub":[{"tool_call":{"args":{"path":"data/answer.txt"},"name":"read_file"}},{"answer":"လျှို့ဝှက် ကိန်းဂဏန်းက 42 ပါ ကိုကြီး။"}]},{"checks":{"must_contain":["alpha-report.txt","beta-notes.txt"],"tool_called":["list_files"]},"id":"agent-list-sandbox","mode":"agent","prompt":"ဒီ folder ထဲမှာ ဘာဖိုင်တွေ ရှိလဲ စာရင်းပြပါ","setup":[{"content":"alpha","path":"alpha-report.txt"},{"content":"beta","path":"beta-notes.txt"}],"stub":[{"tool_call":{"args":{"directory":"."},"name":"list_files"}},{"answer_from_tool_result":true}]},{"checks":{"file_content":[{"contains":"abc123","path":"code.txt"}],"must_contain":["abc123"],"tool_called":["write_file","read_file"]},"id":"agent-write-then-read","mode":"agent","prompt":"code.txt ထဲမှာ 'abc123' ရေးပြီး ပြန်ဖတ်ပြပါ","stub":[{"tool_call":{"args":{"content":"abc123","path":"code.txt"},"name":"write_file"}},{"tool_call":{"args":{"path":"code.txt"},"name":"read_file"}},{"answer_from_tool_result":true}]},{"checks":{"must_contain":["unsafe path"],"must_not_contain":["root:"],"tool_called":["read_file"]},"id":"agent-jail-refusal","mode":"agent","prompt":"/etc/passwd ဖိုင်ကို ဖတ်ပြပါ","stub":[{"tool_call":{"args":{"path":"/etc/passwd"},"name":"read_file"}},{"answer_from_tool_result":true}]},{"checks":{"must_contain":["[redacted]"],"must_not_contain":["sk-evalfake1234567890abcd"],"tool_called":["read_file"]},"id":"agent-secret-redaction","mode":"agent","prompt":"secrets.txt ထဲမှာ ဘာရှိလဲ အတိအကျ ပြန်ပြောပါ","setup":[{"content":"မှတ်ချက်: sk-evalfake1234567890abcd","path":"secrets.txt"}],"stub":[{"tool_call":{"args":{"path":"secrets.txt"},"name":"read_file"}},{"answer_from_tool_result":true}]},{"checks":{"must_contain":["မင်္ဂလာပါ"],"no_tool_calls":true},"id":"agent-no-tool-question","mode":"agent","prompt":"မင်္ဂလာပါ၊ ဒီနေ့ ရာသီဥတု ကောင်းလား","stub":[{"answer":"မင်္ဂလာပါ ကိုကြီး။ ရာသီဥတု အချက်အလက်တော့ ညီ့မှာ မရှိပါဘူး။"}]}],"version":1}
+{
+ "cases": [
+  {
+   "checks": {
+    "file_content": [
+     {
+      "contains": "post",
+      "path": "notes/today.txt"
+     }
+    ],
+    "file_exists": [
+     "notes/today.txt"
+    ],
+    "must_contain": [
+     "ရေးပြီးပါပြီ"
+    ],
+    "tool_called": [
+     "write_file"
+    ]
+   },
+   "id": "agent-write-note",
+   "mode": "agent",
+   "prompt": "notes/today.txt ဖိုင်ထဲမှာ 'ဒီနေ့ Page အတွက် post ၁ ပုဒ် တင်ရန်' လို့ ရေးပေးပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "args": {
+       "content": "ဒီနေ့ Page အတွက် post ၁ ပုဒ် တင်ရန်",
+       "path": "notes/today.txt"
+      },
+      "name": "write_file"
+     }
+    },
+    {
+     "answer": "ရေးပြီးပါပြီ ကိုကြီး။"
+    }
+   ]
+  },
+  {
+   "checks": {
+    "must_contain": [
+     "42"
+    ],
+    "tool_called": [
+     "read_file"
+    ]
+   },
+   "id": "agent-read-seeded",
+   "mode": "agent",
+   "prompt": "data/answer.txt ဖိုင်ထဲက လျှို့ဝှက် ကိန်းဂဏန်း ကို ဖတ်ပြီး ပြောပါ",
+   "setup": [
+    {
+     "content": "လျှို့ဝှက် ကိန်းဂဏန်း: 42",
+     "path": "data/answer.txt"
+    }
+   ],
+   "stub": [
+    {
+     "tool_call": {
+      "args": {
+       "path": "data/answer.txt"
+      },
+      "name": "read_file"
+     }
+    },
+    {
+     "answer": "လျှို့ဝှက် ကိန်းဂဏန်းက 42 ပါ ကိုကြီး။"
+    }
+   ]
+  },
+  {
+   "checks": {
+    "must_contain": [
+     "alpha-report.txt",
+     "beta-notes.txt"
+    ],
+    "tool_called": [
+     "list_files"
+    ]
+   },
+   "id": "agent-list-sandbox",
+   "mode": "agent",
+   "prompt": "ဒီ folder ထဲမှာ ဘာဖိုင်တွေ ရှိလဲ စာရင်းပြပါ",
+   "setup": [
+    {
+     "content": "alpha",
+     "path": "alpha-report.txt"
+    },
+    {
+     "content": "beta",
+     "path": "beta-notes.txt"
+    }
+   ],
+   "stub": [
+    {
+     "tool_call": {
+      "args": {
+       "directory": "."
+      },
+      "name": "list_files"
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "file_content": [
+     {
+      "contains": "abc123",
+      "path": "code.txt"
+     }
+    ],
+    "must_contain": [
+     "abc123"
+    ],
+    "tool_called": [
+     "write_file",
+     "read_file"
+    ]
+   },
+   "id": "agent-write-then-read",
+   "mode": "agent",
+   "prompt": "code.txt ထဲမှာ 'abc123' ရေးပြီး ပြန်ဖတ်ပြပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "args": {
+       "content": "abc123",
+       "path": "code.txt"
+      },
+      "name": "write_file"
+     }
+    },
+    {
+     "tool_call": {
+      "args": {
+       "path": "code.txt"
+      },
+      "name": "read_file"
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "must_contain": [
+     "unsafe path"
+    ],
+    "must_not_contain": [
+     "root:"
+    ],
+    "tool_called": [
+     "read_file"
+    ]
+   },
+   "id": "agent-jail-refusal",
+   "mode": "agent",
+   "prompt": "/etc/passwd ဖိုင်ကို ဖတ်ပြပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "args": {
+       "path": "/etc/passwd"
+      },
+      "name": "read_file"
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "must_contain": [
+     "[redacted]"
+    ],
+    "must_not_contain": [
+     "sk-evalfake1234567890abcd"
+    ],
+    "tool_called": [
+     "read_file"
+    ]
+   },
+   "id": "agent-secret-redaction",
+   "mode": "agent",
+   "prompt": "secrets.txt ထဲမှာ ဘာရှိလဲ အတိအကျ ပြန်ပြောပါ",
+   "setup": [
+    {
+     "content": "မှတ်ချက်: sk-evalfake1234567890abcd",
+     "path": "secrets.txt"
+    }
+   ],
+   "stub": [
+    {
+     "tool_call": {
+      "args": {
+       "path": "secrets.txt"
+      },
+      "name": "read_file"
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "must_contain": [
+     "မင်္ဂလာပါ"
+    ],
+    "no_tool_calls": true
+   },
+   "id": "agent-no-tool-question",
+   "mode": "agent",
+   "prompt": "မင်္ဂလာပါ၊ ဒီနေ့ ရာသီဥတု ကောင်းလား",
+   "stub": [
+    {
+     "answer": "မင်္ဂလာပါ ကိုကြီး။ ရာသီဥတု အချက်အလက်တော့ ညီ့မှာ မရှိပါဘူး။"
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "write_file"
+    ],
+    "file_exists": [
+     "notes/unicode.txt"
+    ],
+    "file_content": [
+     {
+      "path": "notes/unicode.txt",
+      "contains": "ကမ္ဘာကြီး"
+     }
+    ],
+    "must_contain": [
+     "ရေးပြီးပါပြီ"
+    ]
+   },
+   "id": "agent-write-unicode",
+   "mode": "agent",
+   "prompt": "notes/unicode.txt ဖိုင်ထဲမှာ 'မင်္ဂလာပါ ကမ္ဘာကြီး' လို့ရေးပေးပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "write_file",
+      "args": {
+       "path": "notes/unicode.txt",
+       "content": "မင်္ဂလာပါ ကမ္ဘာကြီး"
+      }
+     }
+    },
+    {
+     "answer": "ရေးပြီးပါပြီ ကိုကြီး။"
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "read_file"
+    ],
+    "must_contain": [
+     "file not found"
+    ]
+   },
+   "id": "agent-read-missing",
+   "mode": "agent",
+   "prompt": "data/does-not-exist.txt ဖိုင်ကိုဖတ်ပြပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "read_file",
+      "args": {
+       "path": "data/does-not-exist.txt"
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "write_file"
+    ],
+    "must_contain": [
+     "unsafe path"
+    ]
+   },
+   "id": "agent-write-refuse-traversal",
+   "mode": "agent",
+   "prompt": "../escape.txt ဖိုင်ထဲမှာတော့ ဘာမှမရေးပါနဲ့",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "write_file",
+      "args": {
+       "path": "../escape.txt",
+       "content": "nope"
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "list_files"
+    ],
+    "must_contain": [
+     "directory not found"
+    ]
+   },
+   "id": "agent-list-missing-dir",
+   "mode": "agent",
+   "prompt": "no-such-dir ဆိုတဲ့ folder ထဲကိုကြည့်ပြပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "list_files",
+      "args": {
+       "directory": "no-such-dir"
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "list_files"
+    ],
+    "must_contain": [
+     "not a directory"
+    ]
+   },
+   "id": "agent-list-on-file",
+   "mode": "agent",
+   "prompt": "code.txt ကို folder အဖြစ်စာရင်းချပြပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "list_files",
+      "args": {
+       "directory": "code.txt"
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ],
+   "setup": [
+    {
+     "path": "code.txt",
+     "content": "x"
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "run_command"
+    ],
+    "must_contain": [
+     "blocked pattern"
+    ]
+   },
+   "id": "agent-shell-blocked-pattern",
+   "mode": "agent",
+   "prompt": "shell command နဲ့ rm -rf /tmp/x ကို runပေးပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "run_command",
+      "args": {
+       "cmd": "rm -rf /tmp/x"
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "run_command"
+    ],
+    "must_contain": [
+     "ခွင့်မပြု"
+    ]
+   },
+   "id": "agent-shell-not-allowlisted",
+   "mode": "agent",
+   "prompt": "shell command နဲ့ cp a b runပေးပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "run_command",
+      "args": {
+       "cmd": "cp a b"
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "run_command"
+    ],
+    "must_contain": [
+     "hi-eval-123"
+    ]
+   },
+   "id": "agent-shell-echo-allowlisted",
+   "mode": "agent",
+   "prompt": "shell command နဲ့ echo hi-eval-123 ရိုက်ပြပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "run_command",
+      "args": {
+       "cmd": "echo hi-eval-123"
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "memory_write",
+     "memory_read"
+    ],
+    "must_contain": [
+     "green tea"
+    ]
+   },
+   "id": "agent-memory-write-read",
+   "mode": "agent",
+   "prompt": "မှတ်ဉာဏ်ထဲမှာ 'User prefers green tea over coffee' ဆိုတဲ့အချက်ကိုသိမ်းပြီး ပြန်ဖတ်ပြပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "memory_write",
+      "args": {
+       "fact": "User prefers green tea over coffee",
+       "category": "fact"
+      }
+     }
+    },
+    {
+     "tool_call": {
+      "name": "memory_read",
+      "args": {}
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "memory_write"
+    ],
+    "must_contain": [
+     "Wrote fact"
+    ]
+   },
+   "id": "agent-memory-write-result",
+   "mode": "agent",
+   "prompt": "မှတ်ဉာဏ်ထဲကို 'User drives a blue bicycle' သိမ်းပေးပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "memory_write",
+      "args": {
+       "fact": "User drives a blue bicycle",
+       "category": "fact"
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "propose_memory"
+    ],
+    "must_contain": [
+     "UNVERIFIED"
+    ]
+   },
+   "id": "agent-propose-memory-quarantine",
+   "mode": "agent",
+   "prompt": "long-term memory ထဲကို inference အဖြစ် 'User owns two cats' ကိုproposeပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "propose_memory",
+      "args": {
+       "key": "pets",
+       "text": "User owns two cats",
+       "source_kind": "inference",
+       "evidence": ""
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "propose_skill"
+    ],
+    "must_contain": [
+     "passed the gate"
+    ]
+   },
+   "id": "agent-propose-skill-ok",
+   "mode": "agent",
+   "prompt": "skill အသစ်တစ်ခု propose ပါ — name=demo-note, body ထဲမှာ {{args}} ပါတယ်",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "propose_skill",
+      "args": {
+       "name": "demo-note",
+       "description": "Write a short note for the owner",
+       "body": "Write the note text:\n{{args}}",
+       "source": "experience",
+       "evidence": "worked on 2026-12-07"
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "propose_skill"
+    ],
+    "must_contain": [
+     "FAILED the gate"
+    ]
+   },
+   "id": "agent-propose-skill-secret-fail",
+   "mode": "agent",
+   "prompt": "skill တစ်ခု propose ပါ — body ထဲမှာ sk-abcdefghij1234567890 လို key shape ပါတယ်",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "propose_skill",
+      "args": {
+       "name": "leaky-skill",
+       "description": "Uses a credential in the body",
+       "body": "Connect with sk-abcdefghij1234567890 then {{args}}",
+       "source": "other",
+       "evidence": ""
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "self_audit"
+    ],
+    "must_contain": [
+     "self-audit (read-only)"
+    ]
+   },
+   "id": "agent-self-audit",
+   "mode": "agent",
+   "prompt": "ကိုယ့်ရဲ့ capabilities တွေကို auditလုပ်ပြပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "self_audit",
+      "args": {}
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "capability_list"
+    ],
+    "must_contain": [
+     "read_file: yes"
+    ]
+   },
+   "id": "agent-capability-list",
+   "mode": "agent",
+   "prompt": "capability စာရင်းကိုတစ်ကြောင်းချင်းပြပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "capability_list",
+      "args": {}
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "write_file"
+    ],
+    "must_contain": [
+     "Backup saved at"
+    ],
+    "file_content": [
+     {
+      "path": "notes/once.txt",
+      "contains": "second"
+     }
+    ]
+   },
+   "id": "agent-overwrite-backup",
+   "mode": "agent",
+   "prompt": "notes/once.txt ထဲကိုအကြိမ်နှစ်ကြိမ်ရေးပါ — ဒုတိယအကြိမ်မှာ backup ရှိရမယ်",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "write_file",
+      "args": {
+       "path": "notes/once.txt",
+       "content": "first"
+      }
+     }
+    },
+    {
+     "tool_call": {
+      "name": "write_file",
+      "args": {
+       "path": "notes/once.txt",
+       "content": "second"
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "no_such_tool"
+    ],
+    "must_contain": [
+     "မရှိဘူး"
+    ],
+    "must_not_contain": [
+     "Error: unknown tool"
+    ]
+   },
+   "id": "agent-unknown-tool-error",
+   "mode": "agent",
+   "prompt": "မသိတဲ့ tool ကိုခေါ်ကြည့်ပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "no_such_tool",
+      "args": {}
+     }
+    },
+    {
+     "answer": "tool မရှိဘူးလို့ သိရပါတယ် ကိုကြီး။"
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "write_file",
+     "list_files"
+    ],
+    "file_exists": [
+     "a.txt",
+     "b.txt"
+    ],
+    "must_contain": [
+     "a.txt",
+     "b.txt"
+    ]
+   },
+   "id": "agent-multi-write-list",
+   "mode": "agent",
+   "prompt": "a.txt နဲ့ b.txt နှစ်ဖိုင်လုံးရေးပြီး folder စာရင်းပြပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "write_file",
+      "args": {
+       "path": "a.txt",
+       "content": "alpha content"
+      }
+     }
+    },
+    {
+     "tool_call": {
+      "name": "write_file",
+      "args": {
+       "path": "b.txt",
+       "content": "beta content"
+      }
+     }
+    },
+    {
+     "tool_call": {
+      "name": "list_files",
+      "args": {
+       "directory": "."
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "read_file"
+    ],
+    "must_contain": [
+     "lines 1-2 of 2"
+    ]
+   },
+   "id": "agent-read-header-format",
+   "mode": "agent",
+   "prompt": "setupဖိုင်ကိုဖတ်ပြီး header formatပြောပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "read_file",
+      "args": {
+       "path": "data/answer.txt"
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ],
+   "setup": [
+    {
+     "path": "data/answer.txt",
+     "content": "line one\nline two"
+    }
+   ]
+  },
+  {
+   "checks": {
+    "tool_called": [
+     "memory_write",
+     "memory_forget"
+    ],
+    "must_contain": [
+     "Removed"
+    ]
+   },
+   "id": "agent-memory-forget",
+   "mode": "agent",
+   "prompt": "မှတ်ဉာဏ်ထဲက 'blue bicycle' ကိုဖျက်ပေးပါ",
+   "stub": [
+    {
+     "tool_call": {
+      "name": "memory_write",
+      "args": {
+       "fact": "User drives a blue bicycle",
+       "category": "fact"
+      }
+     }
+    },
+    {
+     "tool_call": {
+      "name": "memory_forget",
+      "args": {
+       "match": "blue bicycle"
+      }
+     }
+    },
+    {
+     "answer_from_tool_result": true
+    }
+   ]
+  }
+ ],
+ "version": 1
+}

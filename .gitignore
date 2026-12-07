@@ -37,3 +37,6 @@ prompts-test-empty/
 eval/results/
 test-out.txt
 *.backup-*
+
+# One-off local scripts (gate-app experiments etc.) — never source
+scratch/

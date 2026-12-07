@@ -333,6 +333,43 @@ def _isolated_env(seed_files=None):
     saved_sessions = (sessions_mod.SESS_DIR, sessions_mod.SESS_FILE,
                       sessions_mod.ARCHIVE_DIR)
 
+    # Import-time Path.home() bindings: skills/memory/gates freeze their
+    # paths on first import — which may already have happened in an
+    # earlier case (every agent turn imports the skill/memory gates).
+    # Re-point them into THIS case's tree, same as sessions/projects.
+    from core import memorygate as memorygate_mod
+    from core import skillgate as skillgate_mod
+    from core import skills as skills_mod
+    import memory as memory_mod
+
+    gate_base = cfg_dir
+    saved_paths = (
+        (skills_mod, "SKILLS_DIR", skills_mod.SKILLS_DIR),
+        (skillgate_mod, "_BASE", skillgate_mod._BASE),
+        (skillgate_mod, "INBOX_DIR", skillgate_mod.INBOX_DIR),
+        (skillgate_mod, "ARCHIVE_DIR", skillgate_mod.ARCHIVE_DIR),
+        (skillgate_mod, "AUDIT_PATH", skillgate_mod.AUDIT_PATH),
+        (memorygate_mod, "_BASE", memorygate_mod._BASE),
+        (memorygate_mod, "MEMORY_DIR", memorygate_mod.MEMORY_DIR),
+        (memorygate_mod, "ENTRIES_PATH", memorygate_mod.ENTRIES_PATH),
+        (memorygate_mod, "EVIDENCE_PATH", memorygate_mod.EVIDENCE_PATH),
+        (memorygate_mod, "AUDIT_PATH", memorygate_mod.AUDIT_PATH),
+        (memory_mod, "MEMORY_DIR", memory_mod.MEMORY_DIR),
+        (memory_mod, "MEMORY_FILE", memory_mod.MEMORY_FILE),
+    )
+    skills_mod.SKILLS_DIR = gate_base / "skills"
+    skillgate_mod._BASE = gate_base
+    skillgate_mod.INBOX_DIR = gate_base / "skills-inbox"
+    skillgate_mod.ARCHIVE_DIR = gate_base / "skills-archive"
+    skillgate_mod.AUDIT_PATH = gate_base / "skills-audit.jsonl"
+    memorygate_mod._BASE = gate_base
+    memorygate_mod.MEMORY_DIR = gate_base / "memory"
+    memorygate_mod.ENTRIES_PATH = gate_base / "memory" / "entries.json"
+    memorygate_mod.EVIDENCE_PATH = gate_base / "memory-evidence.jsonl"
+    memorygate_mod.AUDIT_PATH = gate_base / "memory-audit.jsonl"
+    memory_mod.MEMORY_DIR = gate_base
+    memory_mod.MEMORY_FILE = gate_base / "memory.json"
+
     os.environ["HOME"] = str(home)
     os.environ["AI_AGENT_DATA_DIR"] = str(cfg_dir)
     config.CONFIG_DIR = cfg_dir
@@ -365,6 +402,8 @@ def _isolated_env(seed_files=None):
         projects_mod.PROJECTS_FILE = saved_projects
         (sessions_mod.SESS_DIR, sessions_mod.SESS_FILE,
          sessions_mod.ARCHIVE_DIR) = saved_sessions
+        for mod, attr, val in saved_paths:
+            setattr(mod, attr, val)
         shutil.rmtree(root, ignore_errors=True)
 
 
