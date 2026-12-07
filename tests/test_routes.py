@@ -52,6 +52,8 @@ CASES = [
     ("GET", "/api/code/browse", {"path": "/definitely/not/here"}, None, 400),
     ("GET", "/api/code/web/history", None, None, 200),
     ("GET", "/api/code/web/status", None, None, 200),
+    ("GET", "/api/preview/status", None, None, 200),
+    ("POST", "/api/preview/stop", None, None, 200),
     ("GET", "/icons/icon-192.png", None, None, 200),
     ("GET", "/static/style.css", None, None, 200),  # served from web/
     ("GET", "/static/../../server.py", None, None, 404),  # no path traversal
