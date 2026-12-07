@@ -44,6 +44,11 @@ class _FakeLLM:
     def __init__(self, seen):
         self._engine = _FakeEngine(seen)
 
+    def create_conversation(self, **kw):
+        # Phase C public factory — production LLM exposes this; the
+        # fake mirrors it so openai_compat never reaches into _engine.
+        return self._engine.create_conversation(**kw)
+
 
 def _app():
     a = Flask(__name__)

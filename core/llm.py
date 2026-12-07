@@ -218,7 +218,6 @@ class ChatSession:
     def _ensure_conv(self) -> None:
         if self._conv is None:
             self.llm.load()
-            assert self.llm._engine is not None
             system = None
             if self._system_provider is not None:
                 try:
@@ -235,7 +234,8 @@ class ChatSession:
                         replay.append({"role": role, "content": content})
                 if not replay:
                     replay = None
-            self._conv = self.llm._engine.create_conversation(
+            # Public factory (Phase C) — never reach into _engine.
+            self._conv = self.llm.create_conversation(
                 messages=replay,
                 system_message=system or None,
                 sampler_config=SamplerConfig(
@@ -442,6 +442,18 @@ class LLM:
             system_provider=system_provider,
             initial_messages=initial_messages,
         )
+
+    def create_conversation(self, **kwargs):
+        """Open a multi-turn tool conversation on the local engine.
+
+        Preferred over ``llm._engine.create_conversation`` — the engine
+        object is an implementation detail of this wrapper (Phase C
+        engine API). Loads the model first when it is not loaded yet.
+        """
+        self.load()
+        if self._engine is None:
+            raise LLMError("local engine failed to load")
+        return self._engine.create_conversation(**kwargs)
 
     # ---------- Properties ----------
 

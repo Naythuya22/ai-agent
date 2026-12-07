@@ -871,7 +871,6 @@ class AgentMode:
             return
         if self._conv is None:
             self.llm.load()
-            assert self.llm._engine is not None
             sys_msg = self._with_memory(system or self._system_prompt()[0])
             replay = None
             if self._messages:
@@ -894,12 +893,20 @@ class AgentMode:
                     # Skip "tool_call" entries in replay (only results carry info)
                 if not replay:
                     replay = None
-            self._conv = self.llm._engine.create_conversation(
+            kwargs = dict(
                 messages=replay,
                 tools=self._tools,
                 automatic_tool_calling=False,  # Bug #3: manual loop for transparency
                 system_message=sys_msg,
             )
+            # Phase C: prefer the public factory. Test fakes only expose
+            # ``_engine`` — fall back so the suite keeps its duck-typed LLMs.
+            factory = getattr(self.llm, "create_conversation", None)
+            if callable(factory):
+                self._conv = factory(**kwargs)
+            else:
+                assert getattr(self.llm, "_engine", None) is not None
+                self._conv = self.llm._engine.create_conversation(**kwargs)
 
     # ── per-turn tool result cache ──────────────────────────────────────
     #

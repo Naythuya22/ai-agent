@@ -156,8 +156,10 @@ def memory_search(query: str) -> str:
     """Search memory: exact substring matches first, then BM25-ranked
     fuzzy matches (Burmese n-gram tokens).
 
-    Returns matching entries with their category, or 'no matches'.
-    Use before writing to check whether a fact is already known.
+    Covers both stores — the legacy facts/profile file AND active
+    evidence-gated memorygate entries (labelled ``gated``). Returns
+    matching entries with their category, or 'no matches'. Use before
+    writing to check whether a fact is already known.
     """
     try:
         q = (query or "").strip().lower()
@@ -194,6 +196,28 @@ def memory_search(query: str) -> str:
             if q in str(pr.get("path", "")).lower() or q in str(pr.get("note", "")).lower():
                 _add("project", f"{pr.get('path','')} — {pr.get('note','')}")
 
+        # 1b) memorygate ACTIVE entries (Phase C bridge — one search
+        #     surface for both stores). Quarantine/killed are skipped:
+        #     unverified claims must not look like known facts here.
+        #     Fail-open: a broken gate must never break search.
+        gated_items: list[tuple[str, str, str]] = []
+        try:
+            from core import memorygate
+            for e in memorygate.list_entries():
+                if e.get("status") != "active":
+                    continue
+                text = str(e.get("text") or "")
+                key = str(e.get("key") or "")
+                if not text:
+                    continue
+                display = f"[{key}] {text}" if key else text
+                if q in text.lower() or q in key.lower():
+                    _add("gated", display)
+                gated_items.append(
+                    (f"gated:{e.get('id') or key or text}", "gated", display))
+        except Exception:
+            pass
+
         # 2) BM25 fuzzy pass — Burmese n-gram / Latin word overlap
         #    (appends ranked hits the substring pass missed)
         items: list[tuple[str, str, str]] = []  # (id, label, display)
@@ -212,6 +236,7 @@ def memory_search(query: str) -> str:
                 (f"project:{pr.get('path','')}", "project",
                  f"{pr.get('path','')} — {pr.get('note','')}"),
             )
+        items.extend(gated_items)
         for item_id, lab, disp in items:
             table[item_id] = (lab, disp)
         if items:

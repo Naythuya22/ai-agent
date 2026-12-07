@@ -204,6 +204,10 @@ class _FakeLLM:
     def __init__(self, sink):
         self._engine = _FakeEngine(sink)
 
+    def create_conversation(self, **kw):
+        # Phase C public factory — mirrors production LLM.
+        return self._engine.create_conversation(**kw)
+
 
 class OpenAICompatLimitTests(unittest.TestCase):
     """`/v1/chat/completions` — default, client override, hard ceiling."""

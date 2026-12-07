@@ -59,9 +59,8 @@ def chat_completions():
     try:
         with inference_guard():
             llm = get_llm()
-            engine = llm._engine
-            assert engine is not None
-            conv = engine.create_conversation(
+            # Phase C: public factory loads if needed — never llm._engine.
+            conv = llm.create_conversation(
                 system_message=system or None,
                 max_output_tokens=max_tokens,
             )
