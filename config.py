@@ -431,6 +431,19 @@ AGENT_CLOUD_STREAM = _env_bool("AI_AGENT_STREAM", True)
 # Revert with AI_AGENT_PARALLEL=0.
 AGENT_PARALLEL_TOOLS = _env_bool("AI_AGENT_PARALLEL", True)
 
+# ── manager→worker orchestration (S1/S2) ──────────────────────
+# The manager can delegate self-contained tasks to read-only worker agents
+# (fresh context, cloud route only). Caps keep one call from fanning out
+# without bound: at most MAX_WORKERS in parallel, WORKER_ITERS loop steps
+# and DEADLINE seconds per worker. Revert with AI_AGENT_ORCHESTRATION=0.
+ORCHESTRATION_ENABLED = _env_bool("AI_AGENT_ORCHESTRATION", True)
+ORCHESTRATION_MAX_WORKERS = _env_int(
+    "AI_AGENT_MAX_WORKERS", 3, minimum=1, maximum=4)
+ORCHESTRATION_WORKER_ITERS = _env_int(
+    "AI_AGENT_WORKER_ITERS", 6, minimum=1, maximum=12)
+ORCHESTRATION_DEADLINE = _env_int(
+    "AI_AGENT_WORKER_DEADLINE", 90, minimum=10, maximum=300)
+
 # ── reflection loop (Batch 3.2) ──────────────────────────────
 # After each turn, ask the model whether a lesson is worth saving
 # to memory. Only durable lessons get saved (never one-time facts).

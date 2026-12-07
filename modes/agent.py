@@ -5,6 +5,7 @@ import base64
 import json
 import re
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -30,6 +31,48 @@ from core.log import get_logger
 from tools import ALL_TOOLS
 
 log = get_logger("mode.agent")
+
+# ── manager→worker orchestration (S1/S2) ─────────────────────
+# The manager model can call the two delegation tools; _execute_tool
+# intercepts them so the worker loop in core.orchestrator can use this
+# turn's live cloud backend. Workers are read-only and cannot delegate
+# again, so depth is fixed at one.
+_DELEGATE_TOOLS = frozenset({"delegate_task", "delegate_tasks"})
+
+_WORKER_ALLOWED_TOOLS = frozenset({
+    "list_files", "read_file",
+    "web_search", "web_fetch", "smart_search",
+    "memory_search", "memory_read",
+    "capability_list", "self_audit",
+})
+
+_WORKER_SYSTEM = (
+    "You are a {role} worker inside a manager/worker team. Do the single "
+    "task in the user message using the provided tools. Be concise and "
+    "concrete: return the finished result the manager needs, not a plan or "
+    "questions. You cannot write files, run commands, or delegate; if the "
+    "task asks for that, say exactly what the manager must do instead. "
+    "Match the task's language in your final answer."
+)
+
+
+def _format_workers(results) -> str:
+    """Render worker results for the manager model (bounded, ordered)."""
+    if not results:
+        return "(no worker results)"
+    lines = []
+    for i, r in enumerate(results, 1):
+        head = "OK" if r.ok else "FAILED"
+        lines.append(f"[worker {i}/{len(results)}] {head} — steps={r.steps}, "
+                     f"task: {r.task[:160]}")
+        body = ((r.text or "") if r.ok else (r.error or r.text or "")).strip()
+        if body:
+            if len(body) > 3000:
+                body = body[:3000] + "\n... (truncated)"
+            lines.append(body)
+        lines.append("")
+    return "\n".join(lines).strip()
+
 
 try:
     from sessions import SessionStore
@@ -544,7 +587,11 @@ class AgentMode:
         # should not pay for building it, and the local path must stay the
         # default when anything at all is wrong.
         self._backend = None
-        self._tools = [tool_from_function(fn) for fn in ALL_TOOLS]
+        _orch_on = getattr(config, "ORCHESTRATION_ENABLED", True)
+        self._tools = [
+            tool_from_function(fn) for fn in ALL_TOOLS
+            if _orch_on or fn.__name__ not in _DELEGATE_TOOLS
+        ]
         self._store = SessionStore() if SessionStore else None
         self.session_id = None
         self._messages: list = []
@@ -1054,6 +1101,21 @@ class AgentMode:
             self._turn_errors += 1  # Batch 3.2b
             return f"Error: args must be dict, got {type(tool_args).__name__}"
 
+        # Delegation runs through this turn's backend, not as a plain tool
+        # call, and is never cached (its result depends on live work).
+        if tool_name in _DELEGATE_TOOLS:
+            if tool_name not in self._turn_tools:
+                self._turn_tools.append(tool_name)
+            try:
+                out = self._run_delegation(tool_name, tool_args)
+            except Exception as e:
+                self._turn_errors += 1
+                return self._guard_result(
+                    tool_name, f"Error: {type(e).__name__}: {e}")
+            if out.startswith("Error:"):
+                self._turn_errors += 1
+            return self._guard_result(tool_name, out)
+
         hit = self._cache_peek(tool_name, tool_args)
         if hit is not None:
             log.debug("tool cache hit: %s", tool_name)
@@ -1111,6 +1173,108 @@ class AgentMode:
         if not out.startswith("Error:"):
             self._cache_put(tool_name, tool_args, guarded)
         return guarded
+
+    def _run_delegation(self, tool_name: str, args: dict) -> str:
+        """Manager-side entry point for delegate_task / delegate_tasks.
+
+        Runs read-only workers on the cloud route and returns a bounded,
+        ordered summary. Local Only is refused: the on-device engine is one
+        conversation and cannot fan out without corrupting the turn.
+        """
+        if not getattr(config, "ORCHESTRATION_ENABLED", True):
+            return ("Error: orchestration is disabled "
+                    "(AI_AGENT_ORCHESTRATION=0).")
+
+        mode = self._mode()
+        if mode == "local":
+            return ("Error: orchestration needs a cloud model. Switch Backend "
+                    "to Auto or Cloud and add a provider key; Local Only runs "
+                    "on-device and cannot fan out workers.")
+
+        be = self._backend_obj()
+        if be is None:
+            return "Error: the cloud backend is unavailable."
+        try:
+            online = bool(be.online())
+            usable = be.usable()
+        except Exception as e:
+            return f"Error: cannot check the cloud backend: {e}"
+        if not online:
+            return "Error: orchestration needs a network connection."
+        if not usable:
+            return "Error: no usable cloud provider/key for orchestration."
+
+        role = re.sub(r"[^\w\- ]", "", str(args.get("role") or ""))
+        role = (role.strip() or "researcher")[:40]
+        system = _WORKER_SYSTEM.format(role=role)
+
+        tool_map = {fn.__name__: fn for fn in ALL_TOOLS
+                    if fn.__name__ in _WORKER_ALLOWED_TOOLS}
+        from core.agent_backend import _tool_schemas
+        schemas = _tool_schemas(list(tool_map.values()))
+
+        from core import orchestrator
+        from core import usage_store
+
+        usage_lock = threading.Lock()
+        # _guard_result touches the shared backend (known-key redaction) and
+        # the evidence log; parallel workers call it, so one guard at a time.
+        guard_lock = threading.Lock()
+
+        def guard(name, text):
+            with guard_lock:
+                return self._guard_result(name, text)
+
+        def over_cap():
+            try:
+                res = usage_store.over_daily_cap()
+            except Exception:
+                return False
+            return bool(res[0]) if isinstance(res, tuple) else bool(res)
+
+        def on_step(step):
+            model = getattr(step, "model", "") or ""
+            provider = getattr(step, "provider", "") or ""
+            usage = getattr(step, "usage", {}) or {}
+            with usage_lock:
+                record_usage("cloud", model, provider, mode)
+                meter_usage("cloud", model, provider, usage)
+
+        kw = dict(
+            system=system, tools=schemas, tool_map=tool_map,
+            guard=guard, on_step=on_step, over_cap=over_cap,
+            max_iters=getattr(config, "ORCHESTRATION_WORKER_ITERS", 6),
+            deadline_s=float(getattr(config, "ORCHESTRATION_DEADLINE", 90)),
+            max_tokens=min(2048, config.agent_max_tokens(self.name)),
+        )
+
+        if tool_name == "delegate_task":
+            task = str(args.get("task") or "").strip()
+            if not task:
+                return "Error: task is required."
+            result = orchestrator.run_worker(task, backend=be, **kw)
+            return _format_workers([result])
+
+        tasks = args.get("tasks")
+        if isinstance(tasks, str):
+            tasks = [tasks]
+        if not isinstance(tasks, list) or not tasks:
+            return "Error: tasks must be a non-empty list of strings."
+        if not all(isinstance(t, str) for t in tasks):
+            return "Error: tasks must be a list of strings."
+        if len(tasks) > orchestrator.MAX_TASKS:
+            return (f"Error: at most {orchestrator.MAX_TASKS} tasks per call "
+                    f"(got {len(tasks)}).")
+
+        def _factory():
+            from core.agent_backend import AgentBackend
+            return AgentBackend()
+
+        results = orchestrator.run_many(
+            tasks, backend_factory=_factory,
+            max_workers=getattr(config, "ORCHESTRATION_MAX_WORKERS", 3),
+            **kw)
+        return _format_workers(results)
 
     def _batch_parallel_ok(self, calls) -> bool:
         """True when a batch of model-shape tool_calls can run concurrently.
@@ -1187,6 +1351,11 @@ class AgentMode:
                 out.append({"name": item["name"], "args": item["args"],
                             "result": r, "error": None})
             return out
+
+        # Delegation must never run through the parallel executor; send the
+        # batch down the serial path, where _execute_tool intercepts it.
+        if any(item["name"] in _DELEGATE_TOOLS for item in resolved):
+            return _serial_fallback()
 
         if be is None or not callable(getattr(be, "run_tools_parallel", None)):
             return _serial_fallback()

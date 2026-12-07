@@ -104,6 +104,9 @@ MODELS: dict = {
 # the filesystem or runs arbitrary code is not.
 SERIAL_ONLY_TOOLS = frozenset({
     "write_file", "run_python",
+    # Delegation fans out to its own workers; running it inside a parallel
+    # tool batch would multiply workers unpredictably.
+    "delegate_task", "delegate_tasks",
 })
 
 
