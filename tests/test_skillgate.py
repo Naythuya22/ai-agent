@@ -283,3 +283,70 @@ class CapabilityWarningCase(SkillGateCase):
                                 GOOD_BODY, source="experience",
                                 evidence="sorted by hand")
         self.assertEqual(self._capability_warnings(out), [])
+
+
+class EvalGateCase(SkillGateCase):
+    """approve() runs the offline eval suite first (AI_AGENT_APPROVAL_EVAL_GATE)."""
+
+    def setUp(self):
+        super().setUp()
+        self._saved_gate = config.APPROVAL_EVAL_GATE
+        config.APPROVAL_EVAL_GATE = True
+
+    def tearDown(self):
+        config.APPROVAL_EVAL_GATE = self._saved_gate
+        super().tearDown()
+
+    def _propose(self, name="gate-demo"):
+        skillgate.propose(name, "Demo skill for the eval gate", GOOD_BODY,
+                          source="experience", evidence="ran once")
+
+    def test_green_suite_allows_approve(self):
+        self._propose()
+        applied = skillgate.approve("gate-demo")
+        self.assertEqual(applied["name"], "gate-demo")
+        self.assertTrue(
+            (skills_mod.SKILLS_DIR / "gate-demo.md").is_file())
+
+    def test_red_suite_blocks_approve(self):
+        from eval import run_eval
+        self._propose()
+        saved = run_eval.run_cases
+        run_eval.run_cases = lambda cases, stub=True, seed_files=None: [
+            {"id": "broken-case", "passed": False, "checks": [],
+             "error": None, "answer": ""}]
+        try:
+            with self.assertRaises(skillgate.SkillGateError) as cm:
+                skillgate.approve("gate-demo")
+        finally:
+            run_eval.run_cases = saved
+        self.assertIn("eval gate", str(cm.exception))
+        # proposal stays in the inbox — nothing went live
+        self.assertTrue(skillgate.list_inbox())
+        self.assertFalse(
+            (skills_mod.SKILLS_DIR / "gate-demo.md").is_file())
+
+    def test_harness_crash_fails_open(self):
+        from eval import run_eval
+        self._propose()
+        saved_load = run_eval.load_cases
+        run_eval.load_cases = lambda *a, **k: (_ for _ in ()).throw(
+            RuntimeError("cases file exploded"))
+        try:
+            applied = skillgate.approve("gate-demo")
+        finally:
+            run_eval.load_cases = saved_load
+        self.assertEqual(applied["name"], "gate-demo")
+
+    def test_disabled_switch_skips_eval(self):
+        from eval import run_eval
+        self._propose()
+        config.APPROVAL_EVAL_GATE = False
+        saved = run_eval.run_cases
+        run_eval.run_cases = lambda *a, **k: (_ for _ in ()).throw(
+            AssertionError("eval must not run when the gate is off"))
+        try:
+            applied = skillgate.approve("gate-demo")
+        finally:
+            run_eval.run_cases = saved
+        self.assertEqual(applied["name"], "gate-demo")

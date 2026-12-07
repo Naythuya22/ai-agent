@@ -1473,7 +1473,22 @@ class AgentMode:
         "vision_unavailable":
             "ရွေးထားတဲ့ cloud model တွေက ပုံကို မဖတ်နိုင်ဘူး — "
             "Settings → Models မှာ 📷 တံဆိပ် ပါတဲ့ model ပြောင်းရွေးပါ",
+        # Daily token cap (AI_AGENT_DAILY_TOKEN_CAP) — measured cloud
+        # tokens for the local calendar day already at or over the cap.
+        "daily_cap":
+            "နေ့စဉ် cloud token အကန့်အသတ် ပြည့်သွားလို့ "
+            "နောက်တစ်နေ့မှပြန်သုံးနိုင်ပါမယ်",
     }
+
+    @staticmethod
+    def _daily_cap_block() -> tuple[bool, int, int]:
+        """(over, used, cap) for the daily spend guard. Never raises."""
+        try:
+            from core import usage_store
+            return usage_store.over_daily_cap()
+        except Exception as e:
+            log.debug("daily cap check failed (failing open): %s", e)
+            return False, 0, 0
 
     def _try_cloud(self, user_input: str, system: str = "", image=None):
         """One cloud attempt for this turn; None → answer locally.
@@ -1495,6 +1510,17 @@ class AgentMode:
             return None              # Local Only never leaves this function
         if self._is_http() and mode != "cloud":
             return None              # HTTP transport stays untouched in auto
+        # Daily spend cap: over the limit, Auto answers locally and
+        # Cloud Only refuses with the reason — never a silent cloud call.
+        over, used, cap = self._daily_cap_block()
+        if over:
+            if mode == "cloud":
+                return self._cloud_only_reply(
+                    user_input, "daily_cap",
+                    detail=f"{used:,}/{cap:,} tokens သုံးပြီး")
+            log.info("daily token cap hit (%s/%s) — answering locally",
+                     used, cap)
+            return None
         be = self._backend_obj()
         if be is None:
             # Cloud Only pinned by the user: say so rather than answering from
@@ -2721,6 +2747,14 @@ class AgentMode:
             return              # Local Only never leaves this function
         if self._is_http() and mode != "cloud":
             return              # mirrors _try_cloud at L602 — keep in sync on any change
+        # mirrors _try_cloud's daily spend cap — keep in sync. Declining
+        # here makes Part 3 fall back; Cloud Only then re-enters via
+        # _try_cloud (v1) and renders the daily_cap refusal there.
+        over, used, cap = self._daily_cap_block()
+        if over:
+            log.info("daily token cap hit (%s/%s) — cloud stream declined",
+                     used, cap)
+            return
         be = self._backend_obj()
         if be is None:
             return              # mirrors _try_cloud at L604 — keep in sync on any change

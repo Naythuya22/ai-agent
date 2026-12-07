@@ -375,6 +375,20 @@ FILE_JAIL_ENABLED = _env_bool("AI_AGENT_FILE_JAIL", True)
 SKILL_PROPOSALS_ENABLED = _env_bool("AI_AGENT_SKILL_PROPOSALS", True)
 MEMORY_PROPOSALS_ENABLED = _env_bool("AI_AGENT_MEMORY_PROPOSALS", True)
 
+# Owner approval of a skill also runs the offline eval suite first
+# (eval/run_eval.py --stub): a proposal never lands in the live skills/
+# dir while the behavioural suite is red. Harness crashes fail OPEN
+# (logged) so a broken eval never bricks approvals; real case failures
+# fail CLOSED. Revert with AI_AGENT_APPROVAL_EVAL_GATE=0.
+APPROVAL_EVAL_GATE = _env_bool("AI_AGENT_APPROVAL_EVAL_GATE", True)
+
+# ── daily cloud token cap (spend guard) ─────────────────────────
+# Measured cloud tokens (prompt+completion) per local calendar day.
+# Over the cap: Auto answers from the local model, Cloud Only refuses
+# with the reason — never a silent cloud call. 0 (default) disables.
+# Local turns have no measured tokens and never count against it.
+DAILY_TOKEN_CAP = _env_int("AI_AGENT_DAILY_TOKEN_CAP", 0, minimum=0)
+
 # ── auto-compaction (Release 18) ─────────────────────────────
 # When an agent transcript grows past the history cap, the entries the
 # trim would have dropped are summarized into one rolling summary pair

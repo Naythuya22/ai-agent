@@ -271,6 +271,35 @@ def check(name: str) -> dict:
 
 # ── owner actions ────────────────────────────────────────────────
 
+def _eval_regression_gate() -> str:
+    """Run the offline behavioural eval; return "" when it may proceed.
+
+    Case failures block approval (fail CLOSED — the suite is the
+    quality gate). A harness crash fails OPEN with a log line: a broken
+    cases file must not brick every future approve().
+    """
+    if not config.APPROVAL_EVAL_GATE:
+        return ""
+    try:
+        from eval import run_eval
+        cases = run_eval.load_cases()
+        results = run_eval.run_cases(cases, stub=True)
+        passed, total = run_eval.summarize(results)
+    except Exception as e:
+        log.warning("eval gate skipped (harness error): %s: %s",
+                    type(e).__name__, e)
+        return ""
+    if passed == total:
+        log.info("eval gate: %s/%s pass", passed, total)
+        return ""
+    failed = [r["id"] for r in results if not r["passed"]]
+    raise SkillGateError(
+        f"eval gate: {passed}/{total} cases pass, failed: "
+        + ", ".join(failed)
+        + " — fix the suite (python eval/run_eval.py --stub) before "
+          "approving, or re-run with AI_AGENT_APPROVAL_EVAL_GATE=0")
+
+
 def approve(name: str, force: bool = False) -> dict:
     """Apply an inbox proposal to the live skills dir (owner only).
 
@@ -288,6 +317,7 @@ def approve(name: str, force: bool = False) -> dict:
         raise SkillGateError(
             "gate warnings need an explicit accept — re-run with "
             "--force after reading them: " + "; ".join(report["warnings"]))
+    _eval_regression_gate()
     meta, body, _raw = _parse_inbox(safe)
 
     archived = False

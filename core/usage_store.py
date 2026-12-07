@@ -30,18 +30,27 @@ Shape (version 1)::
          "calls": 3, "measured_calls": 3,
          "prompt_tokens": 1200, "completion_tokens": 300,
          "updated": "2026-10-22T19:20:00"}}}},
+     "daily": {"2026-10-22": {
+         "calls": 3, "prompt_tokens": 1200, "completion_tokens": 300,
+         "tokens": 1500}},
      "updated": "2026-10-22T19:20:00"}
 
 ``prompt_tokens`` / ``completion_tokens`` are sums over measured
 calls only; each stays ``None`` while no call has reported that
 field. The file sits under CONFIG_DIR, so backup.py's home walk
 covers it with no extra wiring.
+
+``daily`` (added without a version bump — old files simply load with
+an empty map) is the per-calendar-day ledger the spend cap reads:
+``tokens`` is prompt+completion for that day, local time. Days older
+than ``_DAILY_KEEP`` are pruned on every record so the file cannot
+grow without bound.
 """
 from __future__ import annotations
 
 import json
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import config
@@ -52,6 +61,7 @@ log = get_logger("usage_store")
 
 VERSION = 1
 FILE_NAME = "usage.json"
+_DAILY_KEEP = 31
 
 _lock = threading.Lock()
 
@@ -114,7 +124,8 @@ class UsageStore:
 
     @staticmethod
     def _empty() -> dict:
-        return {"version": VERSION, "providers": {}, "updated": ""}
+        return {"version": VERSION, "providers": {}, "daily": {},
+                "updated": ""}
 
     # ---------- IO ----------
 
@@ -140,6 +151,8 @@ class UsageStore:
         merged = cls._empty()
         if isinstance(raw.get("providers"), dict):
             merged["providers"] = raw["providers"]
+        if isinstance(raw.get("daily"), dict):
+            merged["daily"] = raw["daily"]
         if isinstance(raw.get("updated"), str):
             merged["updated"] = raw["updated"]
         store.data = merged
@@ -194,6 +207,38 @@ class UsageStore:
                 agg["completion_tokens"] = \
                     int(agg.get("completion_tokens") or 0) + completion
         agg["updated"] = _stamp()
+
+        # Per-day ledger for the spend cap. Unmeasured calls (local
+        # turns, usage-less cloud responses) still bump the day's call
+        # count but add no tokens — the cap counts measured tokens only.
+        day_key = datetime.now().strftime("%Y-%m-%d")
+        daily = self.data.setdefault("daily", {})
+        self._prune_daily(daily)
+        day = daily.setdefault(day_key, {
+            "calls": 0, "prompt_tokens": 0,
+            "completion_tokens": 0, "tokens": 0,
+        })
+        day["calls"] = int(day.get("calls") or 0) + 1
+        if prompt is not None:
+            day["prompt_tokens"] = int(day.get("prompt_tokens") or 0) + prompt
+        if completion is not None:
+            day["completion_tokens"] = \
+                int(day.get("completion_tokens") or 0) + completion
+        day["tokens"] = (int(day.get("prompt_tokens") or 0)
+                         + int(day.get("completion_tokens") or 0))
+
+    @staticmethod
+    def _prune_daily(daily: dict) -> None:
+        cutoff = (datetime.now() - timedelta(days=_DAILY_KEEP)).strftime(
+            "%Y-%m-%d")
+        for key in [k for k in daily if k < cutoff]:
+            daily.pop(key, None)
+
+    def today_tokens(self) -> int:
+        """Measured tokens recorded for the current local calendar day."""
+        day = (self.data.get("daily") or {}).get(
+            datetime.now().strftime("%Y-%m-%d")) or {}
+        return int(day.get("tokens") or 0)
 
     def totals(self) -> dict:
         """Deep-enough copy of the per-provider aggregates."""
@@ -252,3 +297,28 @@ def totals() -> dict:
     except Exception as e:
         log.warning("usage totals failed: %s: %s", type(e).__name__, e)
         return {}
+
+
+def over_daily_cap() -> tuple[bool, int, int]:
+    """(over, used_today, cap) for the spend guard. Never raises.
+
+    Cap 0 (default) is off: always (False, used, 0). A store read
+    failure fails OPEN (not over) so a broken ledger never blocks
+    cloud turns — the cap is a guard, not a lock-out.
+    """
+    cap = int(getattr(config, "DAILY_TOKEN_CAP", 0) or 0)
+    if cap <= 0:
+        try:
+            with _lock:
+                used = UsageStore.load().today_tokens()
+        except Exception:
+            used = 0
+        return False, used, cap
+    try:
+        with _lock:
+            used = UsageStore.load().today_tokens()
+    except Exception as e:
+        log.warning("daily cap check failed (failing open): %s: %s",
+                    type(e).__name__, e)
+        return False, 0, cap
+    return used >= cap, used, cap

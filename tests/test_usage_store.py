@@ -289,5 +289,163 @@ class AgentMeteringTests(unittest.TestCase):
             self.assertIsNone(m["prompt_tokens"])
 
 
+class DailyCapTests(unittest.TestCase):
+    """The daily ledger + AI_AGENT_DAILY_TOKEN_CAP spend guard.
+
+    Uses usage_store.default_path() (config.CONFIG_DIR) throughout —
+    that is what over_daily_cap() reads in production.
+    """
+
+    def setUp(self):
+        self._saved_cap = config.DAILY_TOKEN_CAP
+        self.path = usage_store.default_path()
+        if self.path.exists():
+            self.path.unlink()
+
+    def tearDown(self):
+        config.DAILY_TOKEN_CAP = self._saved_cap
+        if self.path.exists():
+            self.path.unlink()
+
+    def test_daily_tokens_accumulate_with_the_call(self):
+        with usage_store._lock:
+            s = UsageStore.load()
+            s.record("openai", "m", {"prompt_tokens": 100,
+                                     "completion_tokens": 50})
+            s.record("openai", "m", {"prompt_tokens": 20,
+                                     "completion_tokens": 5})
+            s.save()
+        s2 = UsageStore.load()
+        self.assertEqual(s2.today_tokens(), 175)
+        day = next(iter(s2.data["daily"].values()))
+        self.assertEqual(day["calls"], 2)
+        self.assertEqual(day["tokens"], 175)
+
+    def test_unmeasured_calls_add_no_tokens(self):
+        with usage_store._lock:
+            s = UsageStore.load()
+            s.record("local", "gemma", None)
+            s.record("openai", "m", None)
+            s.save()
+        self.assertEqual(UsageStore.load().today_tokens(), 0)
+        day = next(iter(UsageStore.load().data["daily"].values()))
+        self.assertEqual(day["calls"], 2)
+
+    def test_old_days_are_pruned(self):
+        from datetime import datetime, timedelta
+        old = (datetime.now() - timedelta(days=40)).strftime("%Y-%m-%d")
+        with usage_store._lock:
+            s = UsageStore.load()
+            s.data["daily"][old] = {"calls": 1, "tokens": 999,
+                                    "prompt_tokens": 999,
+                                    "completion_tokens": 0}
+            s.record("openai", "m", {"prompt_tokens": 1})
+            s.save()
+        self.assertNotIn(old, UsageStore.load().data["daily"])
+        self.assertEqual(len(UsageStore.load().data["daily"]), 1)
+
+    def test_cap_off_by_default_reports_not_over(self):
+        config.DAILY_TOKEN_CAP = 0
+        over, _used, cap = usage_store.over_daily_cap()
+        self.assertFalse(over)
+        self.assertEqual(cap, 0)
+
+    def test_cap_blocks_only_at_or_above_limit(self):
+        config.DAILY_TOKEN_CAP = 100
+        with usage_store._lock:
+            store = UsageStore.load()
+            store.record("openai", "m", {"prompt_tokens": 60,
+                                         "completion_tokens": 30})
+            store.save()
+        over, used, cap = usage_store.over_daily_cap()
+        self.assertEqual((over, used, cap), (False, 90, 100))
+        with usage_store._lock:
+            store = UsageStore.load()
+            store.record("openai", "m", {"prompt_tokens": 10})
+            store.save()
+        over, used, cap = usage_store.over_daily_cap()
+        self.assertEqual((over, used, cap), (True, 100, 100))
+
+    def test_cloud_only_turn_refuses_over_cap(self):
+        from core.agent_backend import AgentBackend
+        from core.key_manager import KeyManager
+        from modes.agent import AgentMode
+
+        km = KeyManager()
+        if km.path.exists():
+            km.path.unlink()
+        km.add_key("openai", ALPHA, "alpha")
+        cfg = km.load()
+        cfg["prefer_cloud"] = True
+        cfg["cost_ack"] = True
+        km.save()
+        km.set_mode("cloud")
+        km.save()
+        default = usage_store.default_path()
+        if default.exists():
+            default.unlink()
+        config.DAILY_TOKEN_CAP = 10
+        with usage_store._lock:
+            store = UsageStore.load()
+            store.record("openai", "m", {"prompt_tokens": 50,
+                                         "completion_tokens": 50})
+            store.save()
+        mode = AgentMode(_FakeLocalLLM(), None)
+        mode._store = None
+        mode._tools = []
+        mode._messages = []
+        be = AgentBackend(keys=km, net_state=lambda: "online",
+                          http=_Transport())
+        mode._backend = be
+        try:
+            out = mode.handle("hello")
+            # CLOUD_ONLY_REASONS["daily_cap"] is the Burmese refusal line
+            self.assertIn("token", out)
+            self.assertIn("Cloud Only", out)
+            self.assertNotEqual(out, "CLOUD_OK")
+        finally:
+            if default.exists():
+                default.unlink()
+
+    def test_auto_turn_falls_local_over_cap(self):
+        from core.agent_backend import AgentBackend
+        from core.key_manager import KeyManager
+        from modes.agent import AgentMode
+
+        km = KeyManager()
+        if km.path.exists():
+            km.path.unlink()
+        km.add_key("openai", ALPHA, "alpha")
+        cfg = km.load()
+        cfg["prefer_cloud"] = True
+        cfg["cost_ack"] = True
+        km.save()
+        km.set_mode("auto")
+        km.save()
+        default = usage_store.default_path()
+        if default.exists():
+            default.unlink()
+        config.DAILY_TOKEN_CAP = 10
+        with usage_store._lock:
+            store = UsageStore.load()
+            store.record("openai", "m", {"prompt_tokens": 100})
+            store.save()
+        transport = _Transport()
+        mode = AgentMode(_FakeLocalLLM(), None)
+        mode._store = None
+        mode._tools = []
+        mode._messages = []
+        be = AgentBackend(keys=km, net_state=lambda: "online",
+                          http=transport)
+        mode._backend = be
+        try:
+            out = mode.handle("hello")
+            self.assertEqual(out, "LOCAL_OK")
+            self.assertEqual(transport.calls, [])
+        finally:
+            if default.exists():
+                default.unlink()
+
+
 if __name__ == "__main__":
     unittest.main()
