@@ -38,6 +38,8 @@ def load() -> dict:
     for p in data["projects"]:
         if isinstance(p, dict):
             p.setdefault("backend", None)
+            # Per-project opencode model. None = the backend's default.
+            p.setdefault("model", None)
     return data
 
 
@@ -90,8 +92,10 @@ def add(name: str, path: str) -> dict:
         "id": uuid.uuid4().hex[:8],
         "name": (name or p.name or "project").strip()[:40],
         "path": str(p),
-        # None = follow AI_AGENT_CODE_BACKEND (opencode unless told otherwise).
+        # None = follow AI_AGENT_CODE_BACKEND (builtin unless told otherwise).
         "backend": None,
+        # None = the backend's default model (opencode: MODEL_REF).
+        "model": None,
         "created": _now(),
         "last_used": _now(),
     }
@@ -138,6 +142,23 @@ def set_backend(pid: str, backend: str | None) -> bool:
     for p in data["projects"]:
         if p.get("id") == pid:
             p["backend"] = name
+            _save(data)
+            return True
+    return False
+
+
+def set_model(pid: str, model: str | None) -> bool:
+    """Set the per-project model. False when the project is unknown.
+
+    An empty value clears the field so the project follows the backend's
+    default again instead of storing "". The value is not validated here —
+    routes/code.py owns the model-id rules; this store only persists.
+    """
+    name = str(model or "").strip() or None
+    data = load()
+    for p in data["projects"]:
+        if p.get("id") == pid:
+            p["model"] = name
             _save(data)
             return True
     return False

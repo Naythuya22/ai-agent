@@ -382,6 +382,9 @@ footer{position:relative;padding:12px 12px 16px;background:var(--bg);border-top:
 <select id="proj-select" style="flex:1;background:var(--select-bg);color:var(--select-text);border:1px solid var(--select-border);border-radius:4px;padding:4px 6px;font-size:12px;font-family:inherit">
 <option value="">(no project)</option>
 </select>
+<select id="proj-model" title="OpenCode model" style="display:none;flex:0 1 190px;max-width:190px;background:var(--select-bg);color:var(--select-text);border:1px solid var(--select-border);border-radius:4px;padding:4px 6px;font-size:12px;font-family:inherit">
+<option value="">Default</option>
+</select>
 <button id="proj-add" type="button" style="background:var(--accent);color:var(--accent-on);border:0;border-radius:4px;padding:4px 10px;font-size:12px;cursor:pointer;font-family:inherit">+ Add</button>
 <button id="proj-preview" type="button" title="Preview project (opens on 127.0.0.1)" style="background:var(--accent);color:var(--accent-on);border:0;border-radius:4px;padding:4px 10px;font-size:12px;cursor:pointer;font-family:inherit">▶ <span class="pb-label">Preview</span></button>
 <button id="proj-term" type="button" title="Open terminal" style="background:var(--accent);color:var(--accent-on);border:0;border-radius:4px;padding:4px 10px;font-size:12px;cursor:pointer;font-family:inherit">🖥️ <span class="pb-label">Terminal</span></button>
@@ -642,6 +645,9 @@ var drawer=document.getElementById('drawer');
 // so the project dropdown never filled and "+ Add" never fired.
 var projBar=document.getElementById('proj-bar');
 var projSelect=document.getElementById('proj-select');
+var projModel=document.getElementById('proj-model');
+var codeProjects=[], codeActive=null, codeDefaultBackend='builtin';
+var codeModelsCache=null;
 var projModal=document.getElementById('proj-modal');
 var projListEl=document.getElementById('proj-list');
 var projPathEl=document.getElementById('proj-path');
@@ -651,17 +657,82 @@ async function loadProjects(){
   try{
     var r=await fetch('/api/code/projects');
     var j=await r.json();
+    codeProjects=j.projects||[];
+    codeActive=j.active||null;
+    codeDefaultBackend=j.default_backend||'builtin';
     var sel=projSelect;
     sel.innerHTML='<option value="">(no project)</option>';
-    (j.projects||[]).forEach(function(p){
+    codeProjects.forEach(function(p){
       var o=document.createElement('option');
       o.value=p.id;o.textContent=p.name+' — '+p.path.split('/').pop();
-      if(j.active&&j.active.id===p.id)o.selected=true;
+      if(codeActive&&codeActive.id===p.id)o.selected=true;
       sel.appendChild(o);
     });
     // The 📁 Project Files panel reads the same active project.
     try{loadFileTree()}catch(e){}
+    try{await loadCodeModels()}catch(e){}
   }catch(e){setStatus('project load failed: '+e.message)}
+}
+
+function effectiveBackend(p){
+  return (p&&p.backend)||codeDefaultBackend||'builtin';
+}
+
+// The opencode model selector. Hidden for the other backends (their model
+// comes from Settings, not a per-project choice). The catalogue crosses into
+// proot, so it is fetched once per page and reused across project switches.
+async function loadCodeModels(){
+  var sel=projModel;
+  if(!sel)return;
+  if(!codeActive||effectiveBackend(codeActive)!=='opencode'){
+    sel.style.display='none';sel.innerHTML='';return;
+  }
+  if(!codeModelsCache){
+    try{
+      var r=await fetch('/api/code/models');
+      codeModelsCache=await r.json();
+    }catch(e){
+      sel.style.display='none';setStatus('model list failed: '+e.message);return;
+    }
+  }
+  var j=codeModelsCache||{};
+  var cur=(codeActive&&codeActive.model)||'';
+  sel.innerHTML='';
+  var d=document.createElement('option');
+  d.value='';
+  d.textContent='Default — '+(j.default||'opencode');
+  sel.appendChild(d);
+  var have=false;
+  (j.models||[]).forEach(function(m){
+    var o=document.createElement('option');
+    o.value=m;o.textContent=m;
+    if(m===cur)have=true;
+    sel.appendChild(o);
+  });
+  if(cur&&!have){
+    var o2=document.createElement('option');
+    o2.value=cur;o2.textContent=cur+' (not listed)';
+    sel.appendChild(o2);
+  }
+  sel.value=cur;
+  sel.style.display='inline-block';
+  sel.title=j.ok===false
+    ? ('OpenCode model — list error: '+(j.error||'unknown'))
+    : 'OpenCode model';
+}
+
+async function setProjectModel(model){
+  var pid=codeActive&&codeActive.id;
+  if(!pid)return;
+  try{
+    var r=await fetch('/api/code/projects/'+pid+'/model',{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({model:model||''})});
+    var j=await r.json();
+    if(!r.ok||j.error){setStatus('model error: '+(j.error||('HTTP '+r.status)));return}
+    codeActive.model=j.model||null;
+    setStatus('model: '+(j.model||'default'));
+  }catch(e){setStatus('model failed: '+e.message)}
 }
 
 async function activateProject(pid){
@@ -670,8 +741,10 @@ async function activateProject(pid){
     var r=await fetch('/api/code/projects/'+pid+'/activate',{method:'POST'});
     var j=await r.json();
     if(j.ok){try{closeCodeFrame()}catch(e){}
+      codeActive=j.active||null;
       setStatus('project: '+(j.active||{}).name||'?');
-      try{loadFileTree()}catch(e){}}
+      try{loadFileTree()}catch(e){}
+      try{await loadCodeModels()}catch(e){}}
   }catch(e){setStatus('activate failed: '+e.message)}
 }
 
@@ -1171,6 +1244,7 @@ async function openPreview(){
     setStatus('preview: '+j.url);
   }catch(e){setStatus('preview failed: '+e.message)}
 }
+if(projModel)projModel.addEventListener('change',function(){setProjectModel(projModel.value)});
 document.getElementById('proj-preview').addEventListener('click',function(){openPreview()});
 document.getElementById('proj-term').addEventListener('click',function(){openCodeFrame()});
 var _tc=document.getElementById('proj-term-close');
@@ -1847,6 +1921,12 @@ async function sendStream(text,mode){
     if(assistantEl){assistantEl.classList.remove('streaming');}
     state.abort=null;
     setBusy(false);inputEl.focus();
+    // /model and /project change server-side state; resync the project bar
+    // so a backend switch (e.g. to opencode) reveals the model selector.
+    if(mode==='code'&&(text==='/model'||text.indexOf('/model ')===0
+        ||text.indexOf('/project')===0)){
+      try{loadProjects()}catch(_lp){}
+    }
   }
 }
 async function runCreateSkill(arg){var sp=arg.indexOf(' ');if(sp<0){appendMsg('Usage: /create-skill <name> <description>','system');return}var name=arg.slice(0,sp).trim().toLowerCase();var desc=arg.slice(sp+1).trim();if(!name||!desc){appendMsg('Usage: /create-skill <name> <description>','system');return}appendMsg('/create-skill '+name+' "'+desc+'"','user');var typing=appendTyping();setBusy(true);setStatus('creating skill...');setActivity('thinking','Creating skill…');try{var r=await fetch('/api/skills/create',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:name,description:desc})});var j=await r.json();typing.remove();if(!r.ok){appendMsg('Create failed: '+(j.error||('HTTP '+r.status)),'error');setStatus('error');return}var src=j.source||'fallback';var msg='✅ Skill created: **/'+name+'**\n'+'Description: '+desc+'\n'+'Source: '+src+'\n\nRun it: /skill '+name+' <args>';appendMsg(msg,'assistant');setStatus('ready');}catch(e){typing.remove();appendMsg('Network error: '+e.message,'error');setStatus('offline')}finally{setBusy(false);inputEl.focus()}}async function runSkill(arg){var trimmed=arg.trim();var sp=trimmed.indexOf(' ');var name=sp<0?trimmed:trimmed.slice(0,sp);var args=sp<0?'':trimmed.slice(sp+1).trim();if(!name){appendMsg('Usage: /skill <name> <args>','system');return}if(!args){appendMsg('Usage: /skill '+name+' <args>','system');return}appendMsg('/skill '+name+' '+args,'user');var typing=appendTyping();setBusy(true);setStatus('running skill...');setActivity('running','Running skill');try{var skMode='agent';var r=await fetch('/api/skills/'+encodeURIComponent(name)+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({args:args,mode:skMode})});var j=await r.json();typing.remove();if(!r.ok){appendMsg('Skill error: '+(j.error||('HTTP '+r.status)),'error');setStatus('error');return}appendMsg(j.reply||'(no reply)','assistant');setStatus('ready');}catch(e){typing.remove();appendMsg('Network error: '+e.message,'error');setStatus('offline')}finally{setBusy(false);inputEl.focus()}}async function send(text){if(state.mode==='agent'||state.mode==='code'){return sendStream(text,state.mode)}appendMsg(text,'user');var typing=appendTyping();setBusy(true);setStatus('thinking...');setActivity('thinking','Thinking…');try{var ep=state.mode==='code'?'/api/code/web/run':'/api/agent';var r=await fetch(ep,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text})});var j=await r.json();typing.remove();if(!r.ok){appendMsg(j.error||('HTTP '+r.status),'error');setStatus('error');return}if(state.mode==='code'){

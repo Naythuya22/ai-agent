@@ -202,6 +202,81 @@ class TestBuildCommand(unittest.TestCase):
         argv = _oc_argv(oc.build_command("x", "/w", files=["/w/a.py", "/w/b.py"]))
         self.assertEqual(argv.count("--file"), 2)
 
+    def test_a_custom_model_is_passed_through(self):
+        argv = _oc_argv(oc.build_command(
+            "x", "/w", model="opencode/nemotron-3.5-lightning-free"))
+        self.assertEqual(argv[argv.index("--model") + 1],
+                         "opencode/nemotron-3.5-lightning-free")
+
+    def test_an_invalid_model_falls_back_to_the_default(self):
+        argv = _oc_argv(oc.build_command("x", "/w", model="--evil"))
+        self.assertEqual(argv[argv.index("--model") + 1], oc.MODEL_REF)
+
+
+class TestListModels(unittest.TestCase):
+    """`opencode models` is a cross-proot probe, so parsing and caching matter."""
+
+    def setUp(self):
+        with oc._models_lock:
+            oc._models_cache["at"] = 0.0
+            oc._models_cache["models"] = []
+
+    def test_parses_dedupes_and_keeps_order(self):
+        body = "opencode/b\nopencode/a\n\nopencode/b\n"
+        with fake_opencode(bodies=[body]):
+            info = oc.list_models(use_cache=False)
+        self.assertTrue(info["ok"], info)
+        self.assertEqual(info["models"], ["opencode/b", "opencode/a"])
+
+    def test_invalid_lines_are_dropped(self):
+        body = "not a model\n--flag\nopencode/ok\n"
+        with fake_opencode(bodies=[body]):
+            info = oc.list_models(use_cache=False)
+        self.assertEqual(info["models"], ["opencode/ok"])
+
+    def test_a_failed_probe_reports_the_last_line(self):
+        with fake_opencode(bodies=["kaboom"], returncodes=[1]):
+            info = oc.list_models(use_cache=False)
+        self.assertFalse(info["ok"])
+        self.assertEqual(info["error"], "kaboom")
+
+    def test_a_timeout_is_reported(self):
+        with patch.object(oc, "is_installed", return_value=True), \
+                patch.object(oc.subprocess, "run",
+                             side_effect=subprocess.TimeoutExpired("x", 1)):
+            info = oc.list_models(use_cache=False)
+        self.assertFalse(info["ok"])
+        self.assertIn("timed out", info["error"])
+
+    def test_success_is_cached(self):
+        with fake_opencode(bodies=["opencode/a\n", "opencode/b\n"]) as fake:
+            first = oc.list_models()
+            second = oc.list_models()
+        self.assertEqual(first["models"], ["opencode/a"])
+        self.assertEqual(second["models"], ["opencode/a"])
+        self.assertEqual(len(fake.commands), 1)
+
+    def test_refresh_bypasses_the_cache(self):
+        with fake_opencode(bodies=["opencode/a\n", "opencode/b\n"]) as fake:
+            oc.list_models(refresh=True)
+            info = oc.list_models(refresh=True)
+        self.assertEqual(info["models"], ["opencode/b"])
+        self.assertEqual(len(fake.commands), 2)
+
+    def test_not_installed_answers_the_hint(self):
+        with patch.object(oc, "is_installed", return_value=False):
+            info = oc.list_models(use_cache=False)
+        self.assertFalse(info["ok"])
+        self.assertFalse(info["installed"])
+        self.assertIn("not installed", info["error"])
+
+    def test_valid_model_ref_gate(self):
+        for good in ("opencode/beam-free", "openrouter/anthropic/claude-3.5",
+                     "ollama/llama3:8b"):
+            self.assertEqual(oc.valid_model_ref(good), good)
+        for bad in ("", "-x", "noslash", "a/b c", "a/" + "b" * 130):
+            self.assertIsNone(oc.valid_model_ref(bad), bad)
+
 
 class TestBridgeConfig(unittest.TestCase):
     """No managed bridge config: opencode resolves the provider itself.
@@ -1009,6 +1084,36 @@ def _log_len(repo):
 
 def _lines(*events):
     return "".join(json.dumps(e) + "\n" for e in events)
+
+
+class TestProjectModelInCommand(unittest.TestCase):
+    """A project's opencode model must reach the real run, not just the store."""
+
+    def setUp(self):
+        self.repo = _use_repo("projmodel")
+        self.pid = ps.get_active()["id"]
+
+    def test_stream_carries_the_project_model(self):
+        ps.set_model(self.pid, "opencode/nemotron-3.5-lightning-free")
+        _frames, fake = _stream(bodies=[_lines(
+            {"type": "text", "part": {"text": "ok"}})])
+        argv = _oc_argv(fake.commands[0])
+        self.assertEqual(argv[argv.index("--model") + 1],
+                         "opencode/nemotron-3.5-lightning-free")
+
+    def test_one_shot_carries_the_project_model(self):
+        ps.set_model(self.pid, "opencode/big-pickle")
+        _body, fake = _once()
+        argv = _oc_argv(fake.commands[0])
+        self.assertEqual(argv[argv.index("--model") + 1],
+                         "opencode/big-pickle")
+
+    def test_no_project_model_uses_the_default(self):
+        ps.set_model(self.pid, None)
+        _frames, fake = _stream(bodies=[_lines(
+            {"type": "text", "part": {"text": "ok"}})])
+        argv = _oc_argv(fake.commands[0])
+        self.assertEqual(argv[argv.index("--model") + 1], oc.MODEL_REF)
 
 
 class TestCommitChanges(unittest.TestCase):

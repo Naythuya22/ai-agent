@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import threading
 import shlex
+import time
 from pathlib import Path
 
 from core.auth import configured_token
@@ -28,6 +29,18 @@ PROVIDER = "opencode"
 BRIDGE_BASE = "http://127.0.0.1:8080/v1"
 MODEL_ID = "mimo-v2.6-flash-free"
 MODEL_REF = f"{PROVIDER}/{MODEL_ID}"
+
+# The model list is a probe across the proot boundary (and may fetch the
+# catalogue on first use), so successful answers are cached briefly. A
+# failure is never cached: fixing the install should take effect at once.
+MODELS_CACHE_TTL = 300.0
+_models_lock = threading.Lock()
+_models_cache = {"at": 0.0, "models": []}
+
+# provider/model, with room for nested ids like
+# `openrouter/anthropic/claude-3.5` and tags like `ollama/llama3:8b`.
+_MODEL_REF_RE = re.compile(
+    r"[A-Za-z0-9][\w.\-:@]*(?:/[A-Za-z0-9][\w.\-:@]*)+")
 
 
 def config_file() -> Path:
@@ -160,6 +173,79 @@ def env(config_file: Path | None = None, **extra) -> dict:
     return out
 
 
+# ── model list ────────────────────────────────────────────────────────────
+
+def valid_model_ref(ref) -> str | None:
+    """A safe ``provider/model`` reference, or None.
+
+    The id is user-supplied and reaches an argv, so reject anything that
+    could read as a flag, carry control characters, or is not a model ref at
+    all. ``build_command`` quotes arguments too, but this is the first gate.
+    """
+    text = str(ref or "").strip()
+    if not text or len(text) > 120:
+        return None
+    if text.startswith("-") or any(ord(c) < 32 for c in text):
+        return None
+    if not _MODEL_REF_RE.fullmatch(text):
+        return None
+    return text
+
+
+def list_models(*, refresh: bool = False, timeout: float = 30.0,
+                use_cache: bool = True) -> dict:
+    """Ask opencode which models this install can run.
+
+    Returns ``{"ok": bool, "installed": bool, "models": [str], "error": str}``.
+    Models are ``provider/model`` ids, deduped and order-preserved. A
+    successful answer is cached for a few minutes; failures are not, so a
+    repaired install or newly added provider is picked up on the next ask.
+    """
+    now = time.monotonic()
+    if use_cache and not refresh:
+        with _models_lock:
+            fresh = (_models_cache["models"]
+                     and now - _models_cache["at"] < MODELS_CACHE_TTL)
+            if fresh:
+                return {"ok": True, "installed": True,
+                        "models": list(_models_cache["models"]), "error": ""}
+    if not is_installed():
+        return {"ok": False, "installed": False, "models": [],
+                "error": INSTALL_HINT}
+    args = ["opencode", "models"]
+    if refresh:
+        args.append("--refresh")
+    cmd = PROOT_CMD + ["bash", "-lc",
+                       " ".join(shlex.quote(a) for a in args)]
+    try:
+        r = subprocess.run(cmd, env=env(), capture_output=True, text=True,
+                           timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "installed": True, "models": [],
+                "error": "opencode models timed out"}
+    except (OSError, subprocess.SubprocessError) as e:
+        return {"ok": False, "installed": True, "models": [],
+                "error": f"{type(e).__name__}: {e}"}
+    if r.returncode != 0:
+        lines = [ln for ln in (r.stderr or r.stdout or "").splitlines()
+                 if ln.strip()]
+        detail = lines[-1].strip() if lines else f"exit {r.returncode}"
+        return {"ok": False, "installed": True, "models": [],
+                "error": detail[:300]}
+    models: list[str] = []
+    seen: set[str] = set()
+    for line in (r.stdout or "").splitlines():
+        ref = valid_model_ref(line)
+        if ref and ref not in seen:
+            seen.add(ref)
+            models.append(ref)
+    models = models[:200]
+    with _models_lock:
+        _models_cache["at"] = now
+        _models_cache["models"] = list(models)
+    return {"ok": True, "installed": True, "models": models, "error": ""}
+
+
 # ── command ───────────────────────────────────────────────────────────────
 
 def build_command(
@@ -183,7 +269,7 @@ def build_command(
         oc_args += ["--print-logs", "--log-level", "INFO"]
     if auto:
         oc_args.append("--auto")
-    model = model or MODEL_REF
+    model = valid_model_ref(model) or MODEL_REF
     if model:
         oc_args += ["--model", model]
     if agent:

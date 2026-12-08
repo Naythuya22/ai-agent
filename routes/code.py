@@ -195,6 +195,17 @@ def _backend_name(project=None) -> str:
     return code_backends.resolve(name)
 
 
+def _project_model(project=None) -> str | None:
+    """The active project's chosen model, or None for the backend default.
+
+    Only opencode consumes this today; the other backends ignore the value,
+    so a project can keep its choice while the backend is switched away and
+    back without losing it.
+    """
+    proj = project if project is not None else projects_store.get_active()
+    return str((proj or {}).get("model") or "").strip() or None
+
+
 def _backend(project=None):
     """The backend module for this request: core.opencode or core.openclaude.
 
@@ -251,7 +262,9 @@ def _run(workdir, prompt, env=None, timeout=RUN_TIMEOUT):
     session_id = _session_for(workdir)
     rc, lines = 0, []
     for attempt in (1, 2):
-        cmd = b.build_command(prompt, workdir, session_id=session_id)
+        cmd = b.build_command(prompt, workdir, session_id=session_id,
+                              model=_project_model() if name == "opencode"
+                              else None)
         rc, lines = run_code(cmd, workdir, env, timeout=timeout, backend=name)
         if (rc != 0 and session_id and attempt == 1
                 and b.session_is_stale("\n".join(lines))):
@@ -287,6 +300,8 @@ def _stream(workdir, prompt, env):
     session_id = _session_for(workdir)
     for attempt in (1, 2):
         cmd = b.build_command(prompt, workdir, session_id=session_id,
+                              model=_project_model() if name == "opencode"
+                              else None,
                               logs=True)
         frames = stream_code(
             cmd,
@@ -970,6 +985,9 @@ def api_projects_list():
     return jsonify({
         "projects": projects_store.list_all(),
         "active": projects_store.get_active(),
+        # The UI resolves a project with backend=None against this, so the
+        # model selector knows whether opencode is actually in force.
+        "default_backend": code_backends.default_name(),
     })
 
 
@@ -1001,6 +1019,64 @@ def api_projects_activate(pid):
     if not projects_store.set_active(pid):
         return jsonify({"error": "not found"}), 404
     return jsonify({"ok": True, "active": projects_store.get_active()})
+
+
+@bp.route("/api/code/projects/<pid>/model", methods=["POST"])
+def api_projects_model(pid):
+    """Pin one project to a model id. An empty value clears it (default)."""
+    if projects_store.get(pid) is None:
+        return jsonify({"error": "not found"}), 404
+    body = json_body()
+    if "model" not in body:
+        return jsonify({"error": "model required"}), 400
+    from core import opencode as _oc
+    raw = body.get("model")
+    raw = "" if raw is None else str(raw).strip()
+    if raw:
+        ref = _oc.valid_model_ref(raw)
+        if ref is None:
+            return jsonify({"error": "invalid model id"}), 400
+        raw = ref
+    if not projects_store.set_model(pid, raw or None):
+        return jsonify({"error": "not found"}), 404
+    return jsonify({"ok": True, "model": raw or None,
+                    "project": projects_store.get(pid)})
+
+
+# ---------- model catalogue (opencode) ----------
+
+@bp.route("/api/code/models", methods=["GET"])
+def api_code_models():
+    """Models the active backend can run, and the project's current choice.
+
+    Only opencode has a model catalogue; the other backends answer with an
+    empty list so the UI can hide its selector without special-casing HTTP.
+    """
+    backend = _backend_name()
+    current = _project_model()
+    if backend != "opencode":
+        return jsonify({
+            "backend": backend,
+            "installed": code_backends.installed(backend),
+            "models": [],
+            "default": None,
+            "current": current,
+            "ok": True,
+            "error": "",
+            "note": "model selection is available on the opencode backend",
+        })
+    from core import opencode as _oc
+    refresh = request.args.get("refresh") in ("1", "true", "yes")
+    info = _oc.list_models(refresh=refresh)
+    return jsonify({
+        "backend": "opencode",
+        "installed": bool(info.get("installed")),
+        "models": info.get("models", []),
+        "default": _oc.MODEL_REF,
+        "current": current or _oc.MODEL_REF,
+        "ok": bool(info.get("ok")),
+        "error": info.get("error", ""),
+    })
 
 
 # ---------- folder picker ----------

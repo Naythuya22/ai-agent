@@ -274,6 +274,85 @@ class TestBackendEndpoints(unittest.TestCase):
         self.assertIn("provider key", body["error"])
         self.assertNotIn("reply", body)
 
+    # -- per-project model + catalogue -----------------------------------
+
+    def test_projects_list_reports_the_default_backend(self):
+        status, body = self._get("/api/code/projects")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["default_backend"], "builtin")
+
+    def test_project_model_round_trips_and_clears(self):
+        path = f"/api/code/projects/{self.proj['id']}/model"
+        status, body = self._post(
+            path, json={"model": "opencode/nemotron-3.5-lightning-free"})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(self.ps.get_active()["model"],
+                         "opencode/nemotron-3.5-lightning-free")
+        status, body = self._post(path, json={"model": ""})
+        self.assertEqual(status, 200, body)
+        self.assertIsNone(self.ps.get_active()["model"])
+
+    def test_project_model_rejects_an_unsafe_id(self):
+        status, body = self._post(
+            f"/api/code/projects/{self.proj['id']}/model",
+            json={"model": "--evil"})
+        self.assertEqual(status, 400)
+        self.assertIn("invalid model", body["error"])
+        self.assertIsNone(self.ps.get_active().get("model"))
+
+    def test_project_model_requires_the_field(self):
+        status, body = self._post(
+            f"/api/code/projects/{self.proj['id']}/model", json={})
+        self.assertEqual(status, 400)
+        self.assertEqual(body["error"], "model required")
+
+    def test_project_model_unknown_project_is_404(self):
+        status, body = self._post(
+            "/api/code/projects/nope/model", json={"model": ""})
+        self.assertEqual(status, 404)
+
+    def test_models_endpoint_is_empty_for_non_opencode(self):
+        status, body = self._get("/api/code/models")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["backend"], "builtin")
+        self.assertEqual(body["models"], [])
+        self.assertTrue(body["ok"])
+        self.assertIsNone(body["default"])
+
+    def test_models_endpoint_lists_opencode_and_the_choice(self):
+        self.ps.set_backend(self.proj["id"], "opencode")
+        self.ps.set_model(self.proj["id"], "opencode/beam-free")
+        fake = {"ok": True, "installed": True,
+                "models": ["opencode/beam-free", "opencode/big-pickle"],
+                "error": ""}
+        with patch.object(oc, "list_models", return_value=fake) as lm:
+            status, body = self._get("/api/code/models")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["backend"], "opencode")
+        self.assertEqual(body["models"], fake["models"])
+        self.assertEqual(body["default"], oc.MODEL_REF)
+        self.assertEqual(body["current"], "opencode/beam-free")
+        self.assertTrue(body["ok"])
+        lm.assert_called_once_with(refresh=False)
+
+    def test_models_endpoint_reports_a_list_error(self):
+        self.ps.set_backend(self.proj["id"], "opencode")
+        fake = {"ok": False, "installed": True, "models": [],
+                "error": "boom"}
+        with patch.object(oc, "list_models", return_value=fake):
+            status, body = self._get("/api/code/models")
+        self.assertEqual(status, 200, body)
+        self.assertFalse(body["ok"])
+        self.assertEqual(body["error"], "boom")
+        self.assertEqual(body["current"], oc.MODEL_REF)
+
+    def test_models_endpoint_passes_refresh(self):
+        self.ps.set_backend(self.proj["id"], "opencode")
+        fake = {"ok": True, "installed": True, "models": [], "error": ""}
+        with patch.object(oc, "list_models", return_value=fake) as lm:
+            self._get("/api/code/models?refresh=1")
+        lm.assert_called_once_with(refresh=True)
+
 
 if __name__ == "__main__":
     unittest.main()
