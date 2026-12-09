@@ -31,6 +31,7 @@ from tools.memory_agent import (
     propose_memory,
 )
 from tools.agents import ALL_TOOLS as AGENT_TOOLS
+from tools.delegate_code import ALL_TOOLS as DELEGATE_CODE_TOOLS
 
 ALL_TOOLS = (
     list(FILE_TOOLS)
@@ -44,6 +45,7 @@ ALL_TOOLS = (
     + list(SKILL_TOOLS)
     + list(MEMORY_TOOLS)
     + list(AGENT_TOOLS)
+    + list(DELEGATE_CODE_TOOLS)
 )
 
 __all__ = [
@@ -52,4 +54,5 @@ __all__ = [
     "memory_read", "memory_write", "memory_search", "memory_forget",
     "self_audit", "capability_list",
     "propose_skill", "use_skill", "skill_outcome",
+    "DELEGATE_CODE_TOOLS",
 ]

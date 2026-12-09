@@ -25,6 +25,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from _harness import bootstrap, get_app
 
@@ -66,6 +67,21 @@ class VideoEnv(unittest.TestCase):
         self._saved = {k: os.environ.get(k) for k in self._env}
         os.environ.update(self._env)
         self.addCleanup(self._restore)
+        # Hermetic host seams: prepare_video hands off through the REAL
+        # host — _copy_to_clipboard shells out to termux-clipboard-set
+        # and _open_flow fires an android intent. Stub both off so no
+        # test here depends on (or touches) the host it runs on: with a
+        # real clipboard present the output takes the clipboard branch
+        # and never embeds the prompt, which is correct production
+        # behaviour but broke host-dependent assertions on the phone.
+        self._clipboard = patch.object(V, "_copy_to_clipboard",
+                                       return_value=False)
+        self._open_flow = patch.object(V, "_open_flow",
+                                       return_value=False)
+        self._clipboard.start()
+        self._open_flow.start()
+        self.addCleanup(self._clipboard.stop)
+        self.addCleanup(self._open_flow.stop)
 
     def _restore(self):
         for k, v in self._saved.items():
@@ -140,7 +156,18 @@ class TestPrepare(VideoEnv):
         self.assertEqual(job["state"], "awaiting_human")
         self.assertIn("ရရင် အရင် စုပါနော်", job["prompt"])
         self.assertEqual(job["est_credits"], 5)  # omni 360p 6s (R33 default)
-        self.assertIn(job["prompt"], out)  # no clipboard on this host
+        self.assertIn(job["prompt"], out)  # clipboard seam stubbed off
+
+    def test_clipboard_branch_omits_prompt(self):
+        # Both seams stubbed "host works": the output must take the
+        # clipboard branch — say the prompt is on the clipboard and
+        # NOT embed the raw prompt (the user pastes it instead).
+        with patch.object(V, "_copy_to_clipboard", return_value=True), \
+                patch.object(V, "_open_flow", return_value=True):
+            out = V.prepare_video("a market scene, colourful stalls")
+        self.assertIn("The prompt is on the clipboard", out)
+        job = V._load_jobs()[0]
+        self.assertNotIn(job["prompt"], out)
 
     def test_veo_lite_dialogue_refused(self):
         out = V.prepare_video("a tea shop", dialogue="မင်္ဂလာပါ",

@@ -245,6 +245,17 @@ AGENT_SYSTEM = """__PERSONA__
 - Simple task: Just do it.
 - Complex task: Break down and confirm plan first.
 
+## Delegating Code Work
+- For real coding work in a registered project, PREFER delegate_code:
+  OpenCode (your coding child) writes it in a staged copy, the tool
+  runs the project's tests there, and you get the diff as evidence.
+- Do small edits yourself with the file tools.
+- Never call delegate_apply unless the delegate_code result shows
+  test evidence PASS, and judge the diff before you apply.
+- If a delegation fails or changes nothing, say so and fall back to
+  doing the work yourself — one delegation attempt per task unless
+  the user asks again.
+
 ## Memory (Phase 2)
 - After finishing a multi-step task, propose 0-3 durable facts
   with propose_memory — only facts that will still matter next

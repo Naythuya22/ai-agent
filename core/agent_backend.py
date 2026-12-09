@@ -107,6 +107,9 @@ SERIAL_ONLY_TOOLS = frozenset({
     # Delegation fans out to its own workers; running it inside a parallel
     # tool batch would multiply workers unpredictably.
     "delegate_task", "delegate_tasks",
+    # The contractor lane runs a minutes-long child process and mutates
+    # the live tree on apply; never in a parallel batch.
+    "delegate_code", "delegate_apply", "delegate_discard",
 })
 
 
