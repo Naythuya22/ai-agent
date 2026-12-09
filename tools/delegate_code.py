@@ -244,9 +244,23 @@ def _test_env() -> dict:
     }
 
 
+_TEST_COUNT_RE = re.compile(r"Ran (\d+) tests?\b")
+
+
 def _run_tests(root: Path, cmd: list[str],
-               timeout: int = TEST_TIMEOUT) -> tuple[bool, str]:
-    """Run cmd in root; (passed, bounded output tail). Never raises."""
+               timeout: int = TEST_TIMEOUT) -> tuple[bool, str, float,
+                                                     int | None]:
+    """Run cmd in root; (passed, bounded output tail, duration_s,
+    test_count). The count is the "Ran N tests" figure from the run's
+    own output, parsed from the FULL output before the tail is
+    bounded — None when the output carries no such line (the evidence
+    block then omits the count rather than inventing one). The
+    duration is wall time, 1 decimal. Never raises."""
+    t0 = time.monotonic()
+
+    def _elapsed() -> float:
+        return round(time.monotonic() - t0, 1)
+
     try:
         proc = subprocess.Popen(
             cmd, cwd=str(root), env=_test_env(),
@@ -254,7 +268,9 @@ def _run_tests(root: Path, cmd: list[str],
             text=True, start_new_session=True,
         )
     except OSError as e:
-        return False, f"could not start the test command: {type(e).__name__}: {e}"
+        return (False,
+                f"could not start the test command: {type(e).__name__}: {e}",
+                _elapsed(), None)
     try:
         out, _ = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -269,11 +285,14 @@ def _run_tests(root: Path, cmd: list[str],
             proc.communicate(timeout=2)
         except subprocess.TimeoutExpired:
             pass
-        return False, f"test command timed out after {timeout}s"
+        return False, f"test command timed out after {timeout}s", \
+            _elapsed(), None
+    m = _TEST_COUNT_RE.search(out or "")
+    count = int(m.group(1)) if m else None
     text = (out or "").strip()
     if len(text) > TEST_TAIL_CAP:
         text = "... (tail)\n" + text[-TEST_TAIL_CAP:]
-    return proc.returncode == 0, text
+    return proc.returncode == 0, text, _elapsed(), count
 
 
 # ── change set / diff ─────────────────────────────────────────────────────
@@ -555,15 +574,19 @@ def delegate_code(project: str, brief: str, model: str = "") -> str:
                            and ch["path"] in skip_set)]
 
     test_state, test_tail = "not_run", ""
+    test_duration: float | None = None
+    test_count: int | None = None
     if rc == 0 and changes and test_cmd:
-        ok, test_tail = _run_tests(stage_dir, test_cmd)
+        ok, test_tail, test_duration, test_count = _run_tests(
+            stage_dir, test_cmd)
         test_state = "pass" if ok else "fail"
     elif not test_cmd:
         test_state = "no_test_command"
 
     meta["run"] = {"exit": rc, "duration_s": duration, "error": run_error}
     meta["changes"] = changes
-    meta["test"] = {"state": test_state, "tail": test_tail}
+    meta["test"] = {"state": test_state, "tail": test_tail,
+                    "duration_s": test_duration, "count": test_count}
     meta["summary"] = summary[:SUMMARY_CAP]
     _write_meta(area_id, meta)
     _audit("finish", area_id, project=proj.get("name"), model=ref,
@@ -575,11 +598,33 @@ def delegate_code(project: str, brief: str, model: str = "") -> str:
     if not run_error and rc not in (0, None):
         head = (f"The opencode run exited with code {rc} — treat the "
                 "work below as unfinished.\n")
+    # The evidence block: a fixed format with labelled lines, so the
+    # numbers reach the owner exactly whatever model is managing —
+    # the laptop agent's evidence display is the model for this.
+    if test_state in ("pass", "fail"):
+        verdict = "PASS" if test_state == "pass" else "FAIL"
+        bits = []
+        if test_count is not None:
+            bits.append(f"{test_count} tests")
+        bits.append(f"{test_duration:.1f}s")
+        tests_line = f"staging tests: {verdict} ({', '.join(bits)})"
+    elif test_state == "no_test_command":
+        tests_line = "staging tests: NOT RUN (no test command known)"
+    else:
+        tests_line = "staging tests: NOT RUN"
+    if stage_skipped:
+        more = (f" (+{stage_skipped_total - len(stage_skipped)} more)"
+                if stage_skipped_total > len(stage_skipped) else "")
+        skipped_text = f"{', '.join(stage_skipped)}{more}"
+    else:
+        skipped_text = "none"
     out = [
         head + f"Delegation area: {area_id}",
-        f"project: {proj.get('name')}  model: {ref}",
-        f"exit: {rc}  duration: {duration}s",
-        f"changed files ({len(changes)}):",
+        f"project: {proj.get('name')}   model: {ref}",
+        f"child exit: {rc}   run duration: {duration:.1f}s",
+        tests_line,
+        f"stage skipped: {skipped_text}",
+        f"changed: {len(changes)} file(s)",
         _format_changes(changes),
     ]
     if stage_skipped:
@@ -595,14 +640,11 @@ def delegate_code(project: str, brief: str, model: str = "") -> str:
     if diff:
         out.append(f"diff (cap {DIFF_CAP} chars):\n{diff}")
     if test_cmd:
-        out.append(f"test evidence: {test_state.upper()} "
-                   f"({' '.join(test_cmd)})")
         if test_tail:
             out.append(f"test output tail:\n{test_tail}")
     else:
-        out.append("test evidence: NO_TEST_COMMAND — no test command is "
-                   "known for this project, so this area can never be "
-                   "applied through delegate_apply.")
+        out.append("no test command is known for this project, so this "
+                   "area can never be applied through delegate_apply.")
     if summary:
         out.append(f"child summary:\n{summary[:SUMMARY_CAP]}")
     out.append(
@@ -721,16 +763,19 @@ def delegate_apply(area_id: str) -> str:
                 "staging area was kept for inspection.")
 
     test_cmd = meta.get("test_command")
+    live_duration: float | None = None
     if test_cmd:
-        ok, tail = _run_tests(live_root, list(test_cmd))
+        ok, tail, live_duration, _live_count = _run_tests(
+            live_root, list(test_cmd))
         if not ok:
             _rollback(live_root, backup_dir, manifest)
             _audit("apply_rollback", area_id, project=meta.get("project"),
                    model=meta.get("model"), changed=len(changes))
-            return (f"Error: applied {area_id} but the live tests FAILED, "
-                    f"so the apply was rolled back automatically from "
-                    f"{backup_dir}. The staging area was kept for "
-                    f"inspection.\ntest output tail:\n{tail}")
+            return (f"Error: applied {area_id} but the live tests FAILED "
+                    f"({live_duration:.1f}s), so the apply was rolled "
+                    f"back automatically from {backup_dir}. The staging "
+                    f"area was kept for inspection.\n"
+                    f"test output tail:\n{tail}")
 
     shutil.rmtree(stage_dir, ignore_errors=True)
     try:
@@ -740,9 +785,16 @@ def delegate_apply(area_id: str) -> str:
     _audit("apply", area_id, project=meta.get("project"),
            model=meta.get("model"), changed=len(changes))
     names = ", ".join(ch["path"] for ch in changes) or "(none)"
-    return (f"Applied {area_id} to {meta.get('project')}: {names}. "
-            f"Live tests: PASS. Backup of the previous live files: "
-            f"{backup_dir} (manifest.json lists what was touched/added).")
+    if live_duration is not None:
+        live_line = f"live tests: PASS ({live_duration:.1f}s)"
+    else:
+        live_line = "live tests: NOT RUN (no test command recorded)"
+    return "\n".join([
+        f"Applied area: {area_id}   project: {meta.get('project')}",
+        f"files: {names}",
+        live_line,
+        f"backup: {backup_dir}",
+    ])
 
 
 def delegate_discard(area_id: str) -> str:

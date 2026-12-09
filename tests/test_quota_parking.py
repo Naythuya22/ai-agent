@@ -1,13 +1,16 @@
-"""Release 30 — a daily-quota 429 parks the key until the quota
-resets; a short rate limit keeps its minute.
+"""Release 30 — a daily-quota 429 parks the key toward the quota
+reset; a short rate limit keeps its minute. Release 34.2 caps that
+park at 30 minutes (QUOTA_PARK_CAP_S) with re-probe.
 
 Release 26 taught failure_reason() to SAY "today's quota is used up"
 for a daily-quota 429, but _handle_error still parked the key for
 the 60-second default — so every later step and turn re-selected the
 spent key and re-paid the same refusal. Now the park matches the
 words: mark_quota_exhausted() parks until the provider's next daily
-reset moment (Gemini: midnight Pacific; Groq/OpenRouter: 00:00 UTC),
-while a per-minute 429 keeps the Retry-After / 60s park.
+reset moment (Gemini: midnight Pacific; Groq/OpenRouter: 00:00 UTC)
+— capped since Release 34.2 at min(reset, now + 30 min), after which
+the key is re-probed and a still-spent quota re-parks — while a
+per-minute 429 keeps the Retry-After / 60s park.
 
 Every test drives the backend through an injected fake transport, so
 the suite never opens a socket and never sees a real key.
@@ -70,7 +73,7 @@ class QuotaParkingCase(unittest.TestCase):
         return [e for e in self.km.entries("gemini")
                 if e["key"] == raw_key][0]
 
-    def test_daily_quota_parks_until_reset_and_rotation_moves_on(self):
+    def test_daily_quota_parks_capped_and_rotation_moves_on(self):
         calls = []
 
         def http(url, body, headers, timeout=30):
@@ -92,14 +95,18 @@ class QuotaParkingCase(unittest.TestCase):
         parked = self.entry(GEM1)
         self.assertEqual(parked["status"], "rate_limited")
         self.assertEqual(parked["last_error"], "quota exhausted (daily)")
-        # The park ends at the next Pacific midnight — the bounded
-        # equality pins it exactly (both bounds name the same reset
-        # instant unless the test itself straddles one), which is
-        # what "not the ~60s default" means here.
+        # Release 34.2: the park is min(next Pacific midnight, mark
+        # time + QUOTA_PARK_CAP_S) — the bounded equality pins that
+        # exactly (the reset instant only moves forward, so both
+        # bounds hold whatever the wall clock is), which is what
+        # "capped, never past the reset, not the ~60s default" means.
+        until = parked["cooldown_until"]
         self.assertGreaterEqual(
-            parked["cooldown_until"], KM.quota_reset_after("gemini", before))
+            until, min(KM.quota_reset_after("gemini", before),
+                       before + KM.QUOTA_PARK_CAP_S) - 1)
         self.assertLessEqual(
-            parked["cooldown_until"], KM.quota_reset_after("gemini", after))
+            until, min(KM.quota_reset_after("gemini", after),
+                       after + KM.QUOTA_PARK_CAP_S) + 1)
 
     def test_parked_quota_key_is_not_retried_on_the_next_step(self):
         def http1(url, body, headers, timeout=30):

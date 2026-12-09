@@ -188,7 +188,9 @@ class KeyManagerTest(unittest.TestCase):
         self.assertEqual(KM._pacific_offset_hours_at(at(2026, 11, 1, 8, 59)), -7)
         self.assertEqual(KM._pacific_offset_hours_at(at(2026, 11, 1, 9, 0)), -8)
 
-    def test_mark_quota_exhausted_parks_until_the_reset(self):
+    def test_mark_quota_exhausted_parks_for_the_cap_when_reset_is_far(self):
+        # Release 34.2: the reset is 14h away, so the 30-minute cap
+        # binds — the park is exactly QUOTA_PARK_CAP_S, not the reset.
         fixed = self._ts(2026, 7, 15, 17)          # 10:00 PDT
         e = self.km.add_key("gemini", "gem-quota1-aaaaaaaaaaaaaa")
         other = self.km.add_key("gemini", "gem-quota2-bbbbbbbbbbbbbb")
@@ -198,8 +200,9 @@ class KeyManagerTest(unittest.TestCase):
                      if k["id"] == e["id"]][0]
             self.assertEqual(entry["status"], "rate_limited")
             self.assertEqual(entry["last_error"], "quota exhausted (daily)")
-            self.assertEqual(entry["cooldown_until"], self._ts(2026, 7, 16, 7))
-            self.assertEqual(wait, self._ts(2026, 7, 16, 7) - fixed)
+            self.assertEqual(entry["cooldown_until"],
+                             fixed + KM.QUOTA_PARK_CAP_S)
+            self.assertEqual(wait, KM.QUOTA_PARK_CAP_S)
             healthy = [k["id"] for k in self.km.healthy("gemini")]
             self.assertNotIn(e["id"], healthy)
             self.assertIn(other["id"], healthy)
@@ -213,8 +216,23 @@ class KeyManagerTest(unittest.TestCase):
             self.assertIn(e["id"],
                           [k["id"] for k in self.km.healthy("gemini")])
 
+    def test_mark_quota_exhausted_ends_at_the_reset_when_reset_is_near(self):
+        # Release 34.2, other branch: 15 minutes before the Pacific
+        # midnight reset (07:00 UTC), the reset comes before the cap,
+        # so the park still ends exactly at the reset.
+        fixed = self._ts(2026, 7, 16, 6, 45)
+        e = self.km.add_key("gemini", "gem-quota3-cccccccccccccc")
+        with mock.patch.object(KM, "_now", return_value=fixed):
+            wait = self.km.mark_quota_exhausted("gemini", e["id"])
+            entry = [k for k in self.km.entries("gemini")
+                     if k["id"] == e["id"]][0]
+            self.assertEqual(entry["cooldown_until"], self._ts(2026, 7, 16, 7))
+            self.assertEqual(wait, 900.0)
+
     def test_mark_quota_exhausted_utc_provider_ends_at_utc_midnight(self):
-        fixed = self._ts(2026, 7, 15, 17)
+        # 15 minutes before the UTC reset: the near branch, so the
+        # park ends at the midnight, not at the cap.
+        fixed = self._ts(2026, 7, 15, 23, 45)
         e = self.km.add_key("groq", "groq-quota1-aaaaaaaaaaaa")
         with mock.patch.object(KM, "_now", return_value=fixed):
             self.km.mark_quota_exhausted("groq", e["id"])

@@ -252,6 +252,11 @@ AGENT_SYSTEM = """__PERSONA__
 - Do small edits yourself with the file tools.
 - Never call delegate_apply unless the delegate_code result shows
   test evidence PASS, and judge the diff before you apply.
+- When you report a delegation or an apply to the user, quote the
+  evidence block's numbers exactly — the model, the child exit code,
+  the run and test durations, the test verdicts and counts, and the
+  file names — never round, drop or paraphrase them. Your own
+  explanation may follow, after the exact figures.
 - If a delegation fails or changes nothing, say so and fall back to
   doing the work yourself — one delegation attempt per task unless
   the user asks again.

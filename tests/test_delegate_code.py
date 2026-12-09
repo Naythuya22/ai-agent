@@ -276,7 +276,7 @@ class TestEvidence(_Base):
     def test_change_set_diff_and_pass(self):
         self._add_passing_tests()
         out = self._delegate()
-        self.assertIn("test evidence: PASS", out)
+        self.assertIn("staging tests: PASS", out)
         self.assertIn("M  app.py (+1/-1)", out)
         self.assertIn("A  new.py (+3/-0)", out)
         self.assertIn("D  old.py (+0/-1)", out)
@@ -308,7 +308,7 @@ class TestEvidence(_Base):
         tdir.mkdir()
         (tdir / "run.sh").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
         out = self._delegate()
-        self.assertIn("test evidence: FAIL", out)
+        self.assertIn("staging tests: FAIL", out)
         area = self._area_id(out)
         refused = dc.delegate_apply(area)
         self.assertTrue(refused.startswith("Error:"))
@@ -316,7 +316,8 @@ class TestEvidence(_Base):
 
     def test_no_test_command_can_never_apply(self):
         out = self._delegate()
-        self.assertIn("test evidence: NO_TEST_COMMAND", out)
+        self.assertIn("staging tests: NOT RUN (no test command known)", out)
+        self.assertIn("can never be applied through delegate_apply", out)
         area = self._area_id(out)
         refused = dc.delegate_apply(area)
         self.assertTrue(refused.startswith("Error:"))
@@ -336,6 +337,74 @@ class TestEvidence(_Base):
         self.assertIn("exited with code 1", out)
 
 
+class TestEvidenceBlock(_Base):
+    """Release 34.2: the fixed evidence block — labelled lines in a
+    fixed order, so the numbers reach the owner exactly whatever
+    model is managing (the laptop agent's evidence display is the
+    model). The diff still follows the block."""
+
+    def _counted_tests(self, n=7):
+        tdir = self.live / "tests"
+        tdir.mkdir(exist_ok=True)
+        (tdir / "run.sh").write_text(
+            f"#!/bin/sh\necho 'Ran {n} tests in 0.001s'\necho OK\nexit 0\n",
+            encoding="utf-8")
+
+    def _meta(self, out):
+        return json.loads((self.stage_root
+                           / f"{self._area_id(out)}.meta.json")
+                          .read_text(encoding="utf-8"))
+
+    def test_delegate_block_lines_in_order(self):
+        self._counted_tests()
+        out = self._delegate()
+        lines = out.splitlines()
+        self.assertEqual(lines[0], f"Delegation area: {self._area_id(out)}")
+        self.assertTrue(lines[1].startswith("project: demo   model: "))
+        self.assertRegex(lines[2],
+                         r"^child exit: 0   run duration: \d+\.\ds$")
+        self.assertRegex(lines[3],
+                         r"^staging tests: PASS \(7 tests, \d+\.\ds\)$")
+        self.assertEqual(lines[4], "stage skipped: none")
+        self.assertEqual(lines[5], "changed: 3 file(s)")
+        self.assertIn("+VALUE = 2", out)  # the diff follows the block
+        meta = self._meta(out)
+        self.assertEqual(meta["test"]["count"], 7)
+        self.assertIsInstance(meta["test"]["duration_s"], float)
+
+    def test_count_omitted_when_output_has_no_ran_line(self):
+        self._add_passing_tests()  # run.sh only exits 0 — no count line
+        out = self._delegate()
+        line = [ln for ln in out.splitlines()
+                if ln.startswith("staging tests:")][0]
+        self.assertRegex(line, r"^staging tests: PASS \(\d+\.\ds\)$")
+        self.assertIsNone(self._meta(out)["test"]["count"])
+
+    def test_run_failure_still_prints_the_block(self):
+        self._add_passing_tests()
+        out = self._delegate(fake=_fake_raise)
+        self.assertTrue(out.startswith("Error:"))
+        self.assertIn("child exit: None", out)
+        self.assertIn("staging tests: NOT RUN", out)
+        self.assertIn("changed: 0 file(s)", out)
+
+    def test_apply_block_lines(self):
+        self._add_passing_tests()
+        area = self._area_id(self._delegate())
+        out = dc.delegate_apply(area)
+        lines = out.splitlines()
+        self.assertEqual(lines[0], f"Applied area: {area}   project: demo")
+        self.assertEqual(lines[1], "files: app.py, new.py, old.py")
+        self.assertRegex(lines[2], r"^live tests: PASS \(\d+\.\ds\)$")
+        self.assertTrue(lines[3].startswith("backup: "))
+        self.assertIn(str(self.stage_root / "backups" / area), lines[3])
+
+    def test_guidance_sentence_in_agent_system(self):
+        from modes.agent import AGENT_SYSTEM
+        self.assertIn("evidence block's numbers exactly", AGENT_SYSTEM)
+        self.assertIn("never round, drop or paraphrase them", AGENT_SYSTEM)
+
+
 class TestApply(_Base):
     def _staged_pass(self) -> str:
         self._add_passing_tests()
@@ -345,7 +414,7 @@ class TestApply(_Base):
         area = self._staged_pass()
         out = dc.delegate_apply(area)
         self.assertIn("Applied", out)
-        self.assertIn("Live tests: PASS", out)
+        self.assertIn("live tests: PASS", out)
         self.assertEqual((self.live / "app.py").read_text(), "VALUE = 2\n")
         self.assertTrue((self.live / "new.py").is_file())
         self.assertFalse((self.live / "old.py").exists())
@@ -363,10 +432,12 @@ class TestApply(_Base):
         area = self._staged_pass()
         # The staging run already happened (real runner, PASS). Fake only
         # the apply's live-tree run and make it fail.
-        with patch.object(dc, "_run_tests", return_value=(False, "live boom")):
+        with patch.object(dc, "_run_tests",
+                          return_value=(False, "live boom", 0.5, None)):
             out = dc.delegate_apply(area)
         self.assertTrue(out.startswith("Error:"))
         self.assertIn("rolled back", out)
+        self.assertIn("FAILED (0.5s)", out)  # the live-test duration rides along
         self.assertEqual((self.live / "app.py").read_text(), "VALUE = 1\n")
         self.assertFalse((self.live / "new.py").exists())
         self.assertEqual((self.live / "old.py").read_text(), "OLD = True\n")

@@ -58,6 +58,13 @@ _mode_warned = False
 # A 429'd key sits out for a minute (or whatever Retry-After said) before the
 # rotation is allowed to pick it again.
 DEFAULT_COOLDOWN = 60.0
+# A daily-quota park (mark_quota_exhausted) would otherwise last until
+# the provider's next reset — up to ~25h away. Cap it at 30 minutes
+# (Release 34.2, owner decision 2026-12-09): once the cap expires the
+# key is selectable again and gets re-probed; if the provider still
+# reports the quota spent, the next mark_quota_exhausted re-parks it
+# for another capped window, never past the reset.
+QUOTA_PARK_CAP_S = 1800.0
 # A key that came back 401/403 is dead until the user re-adds it — retrying it
 # just burns the provider's failure budget.
 STATUS_DEAD = "dead"
@@ -704,14 +711,19 @@ class KeyManager:
 
         Same STATUS_LIMITED as a short rate limit — healthy(), the
         Settings chips and failure_overview() already speak that
-        language — but the park ends at the provider's next daily
-        reset moment (see :func:`quota_reset_after`), not after
+        language — but the park is measured against the provider's
+        next daily reset moment (see :func:`quota_reset_after`), not
         DEFAULT_COOLDOWN: a 60-second park re-selects a key the
-        provider will keep refusing until its day rolls over.
+        provider will keep refusing until its day rolls over. The
+        park is capped at QUOTA_PARK_CAP_S (Release 34.2): it ends at
+        the reset or 30 minutes from now, whichever comes first, so a
+        misread quota 429 costs at most one capped window before the
+        key is re-probed — and a still-spent quota simply re-parks.
         Returns the park length in seconds, like mark_rate_limited.
         """
         now = _now()
-        until = quota_reset_after(provider, now)
+        until = min(quota_reset_after(provider, now),
+                    now + QUOTA_PARK_CAP_S)
         self._patch(provider, key_id, status=STATUS_LIMITED,
                     cooldown_until=until,
                     last_error="quota exhausted (daily)")
