@@ -27,12 +27,13 @@ function el() {
 const statusTextEl = el();
 const activityEl = el();
 const actLabelEl = el();
+const actTimeEl = el();
 const mascotEl = el();
 const bubbleNameEl = el();
 const bubbleTextEl = el();
 const sendBtn = el();
 const inputEl = el();
-const documentStub = { getElementById: (id) => ({ 'status-text': statusTextEl, 'activity': activityEl, 'act-label': actLabelEl, 'mascot': mascotEl, 'bubble-name': bubbleNameEl, 'bubble-text': bubbleTextEl }[id] || el()) };
+const documentStub = { getElementById: (id) => ({ 'status-text': statusTextEl, 'activity': activityEl, 'act-label': actLabelEl, 'act-time': actTimeEl, 'mascot': mascotEl, 'bubble-name': bubbleNameEl, 'bubble-text': bubbleTextEl }[id] || el()) };
 const state = { busy: false, abort: null };
 
 const api = new Function(
@@ -132,7 +133,10 @@ api.clearActivity();
 eq(api.getMascotSrc(), '/static/mascot-idle.webp', 'mascot idles again after clear');
 eq(api.getBubbleText(), 'ready', 'bubble back to ready after clear');
 
-// R34.3: the elapsed ticker on the current activity
+// R34.3: the elapsed ticker on the current activity.
+// R34.4: the elapsed text lives in its own #act-time badge (flex:none) —
+// the pill's label is nowrap+ellipsis, so the R34.3 label suffix was
+// cut off for long tool names; the label itself now stays clean.
 eq(api.formatElapsed(0), '0s', 'elapsed 0 → 0s');
 eq(api.formatElapsed(42000), '42s', 'elapsed under a minute → Ns');
 eq(api.formatElapsed(60000), '1:00', 'elapsed at a minute → M:SS');
@@ -141,25 +145,32 @@ eq(api.formatElapsed(443000), '7:23', 'elapsed 443s → 7:23');
 api.setActivity('running', 'Running delegate_code');
 ok(api.getActTimer() !== null, 'ticker starts on a running activity');
 ok(api.getActStartedAt() > 0, 'activity start time recorded');
-eq(actLabelEl.textContent, 'Running delegate_code', 'label starts without a suffix');
+eq(actLabelEl.textContent, 'Running delegate_code', 'label starts clean');
+eq(actTimeEl.textContent, '', 'badge starts empty');
 api.setActStartedAt(1000000);
 api.activityTick(1000000 + 42000);
-eq(actLabelEl.textContent, 'Running delegate_code … 42s', 'tick appends the Ns suffix');
+eq(actTimeEl.textContent, '42s', 'tick writes the Ns elapsed into the badge');
+eq(actLabelEl.textContent, 'Running delegate_code', 'label stays clean on tick');
 api.activityTick(1000000 + 443000);
-eq(actLabelEl.textContent, 'Running delegate_code … 7:23', 'tick appends the M:SS suffix');
+eq(actTimeEl.textContent, '7:23', 'tick writes the M:SS elapsed into the badge');
+eq(actLabelEl.textContent, 'Running delegate_code', 'label still clean after M:SS tick');
 eq(api.getBubbleText(), 'Running delegate_code', 'mascot bubble keeps the base label');
 
 api.setActivity('thinking', 'Thinking…');
-eq(actLabelEl.textContent, 'Thinking…', 'changing the activity drops the suffix');
+eq(actLabelEl.textContent, 'Thinking…', 'changing the activity swaps the label');
+eq(actTimeEl.textContent, '', 'changing the activity resets the badge');
 ok(api.getActTimer() !== null, 'ticker restarts for the new activity');
 api.setActStartedAt(2000000);
 api.activityTick(2000000 + 5000);
-eq(actLabelEl.textContent, 'Thinking… … 5s', 'tick follows the new base label');
+eq(actTimeEl.textContent, '5s', 'tick follows the new activity');
+eq(actLabelEl.textContent, 'Thinking…', 'new label stays clean on tick');
 
 api.clearActivity();
 eq(api.getActTimer(), null, 'clearing the activity stops the ticker');
+eq(actTimeEl.textContent, '', 'clearing the activity empties the badge');
 api.activityTick(2000000 + 999999);
-eq(actLabelEl.textContent, 'Thinking… … 5s', 'a stray tick after clear changes nothing');
+eq(actTimeEl.textContent, '', 'a stray tick after clear changes nothing');
+eq(actLabelEl.textContent, 'Thinking…', 'label untouched by a stray tick');
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL PASS');
 process.exit(failures ? 1 : 0);

@@ -444,6 +444,57 @@ class TestTestEnvTmpdir(_Base):
         self.assertIn("staging tests: PASS", out)
 
 
+class TestResolveActiveFallback(_Base):
+    """R34.4: an empty project argument resolves the store's active
+    project (the owner's Code-mode selection), so a mission need not
+    name the project or paste its full path. The private store's
+    first added project (demo) is active by construction."""
+
+    def test_empty_arg_resolves_the_active_project(self):
+        proj, err = dc._resolve_project("")
+        self.assertEqual(err, "")
+        self.assertIsNotNone(proj)
+        self.assertEqual(proj["id"], self.proj["id"])
+
+    def test_blank_arg_resolves_the_active_project(self):
+        proj, err = dc._resolve_project("   ")
+        self.assertEqual(err, "")
+        self.assertIsNotNone(proj)
+        self.assertEqual(proj["id"], self.proj["id"])
+
+    def test_empty_arg_without_active_is_an_honest_error(self):
+        data = ps.load()
+        data["active"] = None
+        ps._save(data)
+        proj, err = dc._resolve_project("")
+        self.assertIsNone(proj)
+        self.assertIn("no project given", err)
+        self.assertIn("no active project is set", err)
+
+    def test_explicit_arg_still_wins_over_the_active_project(self):
+        other_live = self.root / "proj2"
+        other_live.mkdir()
+        (other_live / "app.py").write_text("X = 1\n", encoding="utf-8")
+        other = ps.add("other", str(other_live))
+        # add() does not steal the active slot once one is set.
+        self.assertEqual(ps.get_active()["id"], self.proj["id"])
+        proj, err = dc._resolve_project("other")
+        self.assertEqual(err, "")
+        self.assertIsNotNone(proj)
+        self.assertEqual(proj["id"], other["id"])
+
+    def test_delegate_with_empty_project_uses_the_active_project(self):
+        self._add_passing_tests()
+        with patch.object(code_stream, "run_opencode", _fake_ok):
+            out = dc.delegate_code("", BRIEF)
+        self.assertIn("project: demo", out)
+
+    def test_guidance_line_exists_in_agent_system(self):
+        from modes.agent import AGENT_SYSTEM
+        self.assertIn("without a", AGENT_SYSTEM)
+        self.assertIn("it uses the active project", AGENT_SYSTEM)
+
+
 class TestApply(_Base):
     def _staged_pass(self) -> str:
         self._add_passing_tests()

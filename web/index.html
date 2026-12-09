@@ -101,6 +101,7 @@ footer{position:relative;padding:12px 12px 16px;background:var(--bg);border-top:
 .activity{display:inline-flex;align-items:center;gap:6px;font-size:11px;line-height:1.4;padding:2px 9px 2px 7px;border-radius:9px;background:var(--bg-3);border:1px solid var(--border-2);color:var(--text-2);min-width:0;max-width:55vw}
 .activity[hidden]{display:none}
 .activity .act-label{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.activity .act-time{flex:none}
 .act-spin{width:9px;height:9px;flex-shrink:0;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;animation:act-spin .7s linear infinite}
 .activity.thinking,.activity.writing{color:var(--info)}
 .activity.reading{color:var(--accent)}
@@ -339,7 +340,7 @@ footer{position:relative;padding:12px 12px 16px;background:var(--bg);border-top:
          border-radius:50%;width:38px;height:38px;font-size:18px;
          line-height:38px;padding:0;cursor:pointer;
          box-shadow:0 2px 8px rgba(0,0,0,0.55)">✕</button>
-<div class="ctx-bar"><div id="ctx-fill" class="ctx-fill"></div></div><div id="ctx-info" class="ctx-info"><span id="ctx-text">ctx: -</span><span id="ctx-warn" class="ctx-warn"></span><span id="ctx-pct">-</span></div><div id="status" class="status"><span id="activity" class="activity" hidden><span class="act-spin"></span><span id="act-label" class="act-label"></span></span><span id="status-text">ready</span><span id="model-info" class="model-info" title="model in use"></span><span id="key-info" class="key-info" title="active API key"></span></div>
+<div class="ctx-bar"><div id="ctx-fill" class="ctx-fill"></div></div><div id="ctx-info" class="ctx-info"><span id="ctx-text">ctx: -</span><span id="ctx-warn" class="ctx-warn"></span><span id="ctx-pct">-</span></div><div id="status" class="status"><span id="activity" class="activity" hidden><span class="act-spin"></span><span id="act-label" class="act-label"></span><span id="act-time" class="act-time"></span></span><span id="status-text">ready</span><span id="model-info" class="model-info" title="model in use"></span><span id="key-info" class="key-info" title="active API key"></span></div>
 <div id="model-picker" class="mp" hidden>
 <div class="mp-head"><span>Provider အမြန် ပြောင်းရန်</span><button id="mp-close" type="button" class="mp-x">&times;</button></div>
 <div id="mp-list"></div>
@@ -870,6 +871,7 @@ function appendToolTrace(trace){clearWelcome();trace.forEach(function(t){var d=d
 var statusTextEl=document.getElementById('status-text');
 var activityEl=document.getElementById('activity');
 var actLabelEl=document.getElementById('act-label');
+var actTimeEl=document.getElementById('act-time');
 var mascotEl=document.getElementById('mascot');
 var bubbleNameEl=document.getElementById('bubble-name');
 var bubbleTextEl=document.getElementById('bubble-text');
@@ -1208,14 +1210,14 @@ function formatElapsed(ms){
 }
 function activityTick(now){
   if(!actStartedAt||activityEl.hidden)return;
-  actLabelEl.textContent=actBaseLabel+' … '+formatElapsed((now==null?Date.now():now)-actStartedAt);
+  actTimeEl.textContent=formatElapsed((now==null?Date.now():now)-actStartedAt);
 }
 function startActTimer(){stopActTimer();actTimer=setInterval(function(){activityTick()},1000)}
 function stopActTimer(){if(actTimer!==null){clearInterval(actTimer);actTimer=null}}
-function clearActivity(){actPhase='';actBaseLabel='';actStartedAt=0;stopActTimer();activityEl.hidden=true;setMascot('idle','ready')}
+function clearActivity(){actPhase='';actBaseLabel='';actStartedAt=0;stopActTimer();actTimeEl.textContent='';activityEl.hidden=true;setMascot('idle','ready')}
 function setActivity(phase,label){
   if(actPhase===phase&&actBaseLabel===label)return;
-  actPhase=phase;actBaseLabel=label;actStartedAt=Date.now();activityEl.hidden=false;activityEl.className='activity '+phase;actLabelEl.textContent=label;
+  actPhase=phase;actBaseLabel=label;actStartedAt=Date.now();activityEl.hidden=false;activityEl.className='activity '+phase;actLabelEl.textContent=label;actTimeEl.textContent='';
   setMascot('working',label);
   if(typingEl&&typingEl.firstChild&&typingEl.firstChild.className==='typing')typingEl.firstChild.textContent=label;
   startActTimer();

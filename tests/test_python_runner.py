@@ -3,9 +3,11 @@ from _harness import bootstrap
 
 bootstrap()
 
+import os  # noqa: E402
 import tempfile  # noqa: E402
 import unittest  # noqa: E402
 from pathlib import Path  # noqa: E402
+from unittest.mock import patch  # noqa: E402
 
 import tools.python_runner as pr  # noqa: E402
 from tools.python_runner import run_python  # noqa: E402
@@ -118,6 +120,25 @@ class TestGuards(_TempProject):
     def test_silent_failure_reports_the_exit_code(self):
         name = self.script("fail.py", "raise SystemExit(3)\n")
         self.assertIn("exit code 3", run_python(name))
+
+
+class TestChildEnvTmpdir(unittest.TestCase):
+    """R34.4: _child_env must carry TMPDIR — the same omission the
+    lane's _test_env had (fixed in R34.3). A directly-run script that
+    relies on TMPDIR/tempfile defaults otherwise falls back to
+    Android's unwritable /tmp. Hermetic: os.environ is saved/restored
+    by patch.dict in every test."""
+
+    def test_tmpdir_passed_through_verbatim(self):
+        with patch.dict(os.environ, {"TMPDIR": "/sentinel/tmpdir"}):
+            self.assertEqual(pr._child_env()["TMPDIR"], "/sentinel/tmpdir")
+
+    def test_tmpdir_defaults_home_based_never_tmp(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TMPDIR", None)
+            value = pr._child_env()["TMPDIR"]
+        self.assertEqual(value, str(Path.home() / ".ai-agent" / "tmp"))
+        self.assertNotEqual(value, "/tmp")
 
 
 if __name__ == "__main__":

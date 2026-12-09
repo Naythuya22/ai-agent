@@ -249,6 +249,9 @@ AGENT_SYSTEM = """__PERSONA__
 - For real coding work in a registered project, PREFER delegate_code:
   OpenCode (your coding child) writes it in a staged copy, the tool
   runs the project's tests there, and you get the diff as evidence.
+- When the user does not name a project, call delegate_code without a
+  project argument — it uses the active project, and the evidence
+  block reports which project was used.
 - Do small edits yourself with the file tools.
 - Never call delegate_apply unless the delegate_code result shows
   test evidence PASS, and judge the diff before you apply.

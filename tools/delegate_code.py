@@ -176,7 +176,11 @@ def _resolve_project(arg) -> tuple[dict | None, str]:
     """
     text = str(arg or "").strip()
     if not text:
-        return None, "Error: no project given."
+        active = projects_store.get_active()
+        if active is not None:
+            return active, ""
+        return None, ("Error: no project given and no active project "
+                      "is set.")
     projects = projects_store.list_all()
     for p in projects:
         if p.get("id") == text or str(p.get("name") or "").lower() == text.lower():
@@ -494,6 +498,8 @@ def delegate_code(project: str, brief: str, model: str = "") -> str:
 
     Args:
         project: A registered project — its name, id, or folder path.
+            May be omitted (empty), in which case the active project
+            (the one selected in Code mode) is used.
         brief: A self-contained task brief. The child sees ONLY this
             text plus the staged tree, so include every detail, file
             name and acceptance check it needs.
