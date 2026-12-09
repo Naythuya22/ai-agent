@@ -39,7 +39,10 @@ const api = new Function(
   'document', 'state', 'sendBtn', 'inputEl',
   slice + `
   return { setStatus, clearActivity, setActivity, activityFor, setBusy, killTyping,
-           setMascot,
+           setMascot, activityTick, formatElapsed,
+           getActTimer: () => actTimer,
+           getActStartedAt: () => actStartedAt,
+           setActStartedAt: (t) => { actStartedAt = t; },
            getMascotState: () => mascotState,
            getMascotSrc: () => mascotEl.src,
            getBubbleText: () => bubbleTextEl.textContent,
@@ -128,6 +131,35 @@ eq(api.getBubbleText(), 'Waiting — retrying in 30s', 'bubble shows the wait');
 api.clearActivity();
 eq(api.getMascotSrc(), '/static/mascot-idle.webp', 'mascot idles again after clear');
 eq(api.getBubbleText(), 'ready', 'bubble back to ready after clear');
+
+// R34.3: the elapsed ticker on the current activity
+eq(api.formatElapsed(0), '0s', 'elapsed 0 → 0s');
+eq(api.formatElapsed(42000), '42s', 'elapsed under a minute → Ns');
+eq(api.formatElapsed(60000), '1:00', 'elapsed at a minute → M:SS');
+eq(api.formatElapsed(443000), '7:23', 'elapsed 443s → 7:23');
+
+api.setActivity('running', 'Running delegate_code');
+ok(api.getActTimer() !== null, 'ticker starts on a running activity');
+ok(api.getActStartedAt() > 0, 'activity start time recorded');
+eq(actLabelEl.textContent, 'Running delegate_code', 'label starts without a suffix');
+api.setActStartedAt(1000000);
+api.activityTick(1000000 + 42000);
+eq(actLabelEl.textContent, 'Running delegate_code … 42s', 'tick appends the Ns suffix');
+api.activityTick(1000000 + 443000);
+eq(actLabelEl.textContent, 'Running delegate_code … 7:23', 'tick appends the M:SS suffix');
+eq(api.getBubbleText(), 'Running delegate_code', 'mascot bubble keeps the base label');
+
+api.setActivity('thinking', 'Thinking…');
+eq(actLabelEl.textContent, 'Thinking…', 'changing the activity drops the suffix');
+ok(api.getActTimer() !== null, 'ticker restarts for the new activity');
+api.setActStartedAt(2000000);
+api.activityTick(2000000 + 5000);
+eq(actLabelEl.textContent, 'Thinking… … 5s', 'tick follows the new base label');
+
+api.clearActivity();
+eq(api.getActTimer(), null, 'clearing the activity stops the ticker');
+api.activityTick(2000000 + 999999);
+eq(actLabelEl.textContent, 'Thinking… … 5s', 'a stray tick after clear changes nothing');
 
 console.log(failures ? `\n${failures} FAILED` : '\nALL PASS');
 process.exit(failures ? 1 : 0);

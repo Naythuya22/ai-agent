@@ -1198,12 +1198,27 @@ function setMascot(state,label){
   if(mascotEl&&mascotState!==state){mascotState=state;mascotEl.src=state==='idle'?'/static/mascot-idle.webp':'/static/mascot-working.webp'}
   if(bubbleTextEl)bubbleTextEl.textContent=label;
 }
-function clearActivity(){actPhase='';activityEl.hidden=true;setMascot('idle','ready')}
+var actBaseLabel='';
+var actStartedAt=0;
+var actTimer=null;
+function formatElapsed(ms){
+  var s=Math.max(0,Math.floor(ms/1000));
+  if(s<60)return s+'s';
+  return Math.floor(s/60)+':'+('0'+(s%60)).slice(-2);
+}
+function activityTick(now){
+  if(!actStartedAt||activityEl.hidden)return;
+  actLabelEl.textContent=actBaseLabel+' … '+formatElapsed((now==null?Date.now():now)-actStartedAt);
+}
+function startActTimer(){stopActTimer();actTimer=setInterval(function(){activityTick()},1000)}
+function stopActTimer(){if(actTimer!==null){clearInterval(actTimer);actTimer=null}}
+function clearActivity(){actPhase='';actBaseLabel='';actStartedAt=0;stopActTimer();activityEl.hidden=true;setMascot('idle','ready')}
 function setActivity(phase,label){
-  if(actPhase===phase&&actLabelEl.textContent===label)return;
-  actPhase=phase;activityEl.hidden=false;activityEl.className='activity '+phase;actLabelEl.textContent=label;
+  if(actPhase===phase&&actBaseLabel===label)return;
+  actPhase=phase;actBaseLabel=label;actStartedAt=Date.now();activityEl.hidden=false;activityEl.className='activity '+phase;actLabelEl.textContent=label;
   setMascot('working',label);
   if(typingEl&&typingEl.firstChild&&typingEl.firstChild.className==='typing')typingEl.firstChild.textContent=label;
+  startActTimer();
 }
 async function loadBubbleName(){
   try{

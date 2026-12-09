@@ -405,6 +405,45 @@ class TestEvidenceBlock(_Base):
         self.assertIn("never round, drop or paraphrase them", AGENT_SYSTEM)
 
 
+class TestTestEnvTmpdir(_Base):
+    """R34.3: _test_env must carry TMPDIR. tests/run.sh builds its temp
+    HOME under ${TMPDIR:-/tmp}; on Android /tmp is not writable, so a
+    scrubbed env without TMPDIR killed every lane test run in 0.0s
+    (device-proven 2026-12-09). Hermetic: os.environ is saved/restored
+    by patch.dict in every test."""
+
+    def test_tmpdir_passed_through_verbatim(self):
+        with patch.dict(os.environ, {"TMPDIR": "/sentinel/tmpdir"}):
+            self.assertEqual(dc._test_env()["TMPDIR"], "/sentinel/tmpdir")
+
+    def test_tmpdir_defaults_home_based_never_tmp(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TMPDIR", None)
+            value = dc._test_env()["TMPDIR"]
+        self.assertEqual(value, str(Path.home() / ".ai-agent" / "tmp"))
+        self.assertNotEqual(value, "/tmp")
+
+    def test_run_sh_tmpdir_pattern_passes_through_lane(self):
+        # A stub project whose run.sh mimics the real one's
+        # ${TMPDIR:-/tmp} temp-HOME pattern: it fails outright when
+        # TMPDIR is unset or "/tmp". With TMPDIR absent from the
+        # server env, the lane's home-based default must carry the
+        # staging test run to PASS evidence.
+        tdir = self.live / "tests"
+        tdir.mkdir(exist_ok=True)
+        (tdir / "run.sh").write_text(
+            "#!/bin/sh\n"
+            'if [ -z "$TMPDIR" ] || [ "$TMPDIR" = "/tmp" ]; then\n'
+            '  echo "TMPDIR unusable: [$TMPDIR]"\n  exit 1\nfi\n'
+            'mkdir -p "$TMPDIR/ai-agent-test-home.$$" || exit 1\n'
+            "exit 0\n",
+            encoding="utf-8")
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TMPDIR", None)
+            out = self._delegate(_fake_ok)
+        self.assertIn("staging tests: PASS", out)
+
+
 class TestApply(_Base):
     def _staged_pass(self) -> str:
         self._add_passing_tests()

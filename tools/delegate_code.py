@@ -239,6 +239,8 @@ def _test_env() -> dict:
         "HOME": os.environ.get("HOME") or str(Path.home()),
         "LANG": os.environ.get("LANG") or "C.UTF-8",
         "TERM": "dumb",
+        "TMPDIR": os.environ.get("TMPDIR")
+                  or str(Path.home() / ".ai-agent" / "tmp"),
         "PYTHONUNBUFFERED": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
