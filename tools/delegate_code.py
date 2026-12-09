@@ -70,6 +70,10 @@ TEST_TIMEOUT = 600
 DIFF_CAP = 6000
 SUMMARY_CAP = 2000
 TEST_TAIL_CAP = 1500
+# Files the staging copy could not carry (unholdable names, unreadable
+# sources) are skipped and reported, never silently dropped — but the
+# recorded list is bounded like every other piece of evidence here.
+STAGE_SKIPPED_CAP = 20
 
 # Never copied into a staging area (phone speed/size) and never counted
 # in a change set: build noise, not source.
@@ -88,7 +92,17 @@ _AUDIT_PATH: str | None = None
 def _staging_root() -> Path:
     if _STAGING_ROOT:
         return Path(_STAGING_ROOT)
-    return shared_store_dir() / "delegate-staging"
+    # Home, NOT the shared store: staging areas live on internal storage,
+    # which has no filename restrictions — the shared /sdcard filesystem
+    # refused a project file whose name contains | and " characters and
+    # the whole staging copy died with it (device smoke, 2026-12-09).
+    # The proot child can work in a home directory: Code mode's plumbing
+    # cds into host paths verbatim (core.opencode.build_command) and its
+    # own one-shot default workdir is ~/opencode-work (routes/code.py),
+    # with registered projects — this app's own repo included — living
+    # under home. The audit file stays in the shared store (it is only
+    # ever written from this side).
+    return Path.home() / ".ai-agent" / "delegate-staging"
 
 
 def _audit_path() -> Path:
@@ -399,6 +413,47 @@ def _child_prompt(brief: str, proj_name: str, stage_dir: Path,
     return "\n".join(lines)
 
 
+# ── staging copy ──────────────────────────────────────────────────────────
+
+def _stage_copy(live_root: Path, stage_dir: Path) -> list[str]:
+    """Copy the project into the staging area; return the relative
+    paths the copy could not carry (all of them — the caller bounds
+    what it records and reports, and needs the full set itself).
+
+    copy_function=shutil.copy, not copy2: no copystat, so the metadata
+    preservation that shared/FUSE filesystems refuse is never
+    attempted. copytree aggregates per-file failures into one
+    shutil.Error instead of stopping at the first — on the phone a
+    single junk filename the sdcard filesystem cannot hold (quotes,
+    pipes) used to abort the whole staging; now those files are
+    skipped and reported, and the run continues with the copy that
+    did land. Raises the shutil.Error/OSError only when nothing at
+    all staged: an empty staging area is a failed staging, not a
+    partial one.
+    """
+    try:
+        shutil.copytree(live_root, stage_dir,
+                        ignore=shutil.ignore_patterns(*COPY_EXCLUDE),
+                        copy_function=shutil.copy)
+        return []
+    except shutil.Error as e:
+        skipped: list[str] = []
+        for entry in (e.args[0] if e.args else []):
+            try:
+                src = entry[0]
+            except (TypeError, IndexError):
+                continue
+            try:
+                rel = Path(src).relative_to(live_root).as_posix()
+            except ValueError:
+                rel = str(src)
+            if rel not in skipped:
+                skipped.append(rel)
+        if not _walk_files(stage_dir):
+            raise
+        return skipped
+
+
 # ── tools ─────────────────────────────────────────────────────────────────
 
 def delegate_code(project: str, brief: str, model: str = "") -> str:
@@ -442,11 +497,13 @@ def delegate_code(project: str, brief: str, model: str = "") -> str:
     stage_dir = _area_dir(area_id)
     try:
         _staging_root().mkdir(parents=True, exist_ok=True)
-        shutil.copytree(live_root, stage_dir,
-                        ignore=shutil.ignore_patterns(*COPY_EXCLUDE))
+        skipped_all = _stage_copy(live_root, stage_dir)
     except OSError as e:
         shutil.rmtree(stage_dir, ignore_errors=True)
         return f"Error: could not stage a copy of the project: {e}"
+
+    stage_skipped = skipped_all[:STAGE_SKIPPED_CAP]
+    stage_skipped_total = len(skipped_all)
 
     test_cmd = _detect_test_command(live_root)
     meta = {
@@ -457,6 +514,7 @@ def delegate_code(project: str, brief: str, model: str = "") -> str:
         "model": ref,
         "created": _now(),
         "brief_sha256": hashlib.sha256(brief.encode("utf-8")).hexdigest(),
+        "stage_skipped": stage_skipped,
         "test_command": test_cmd,
         "run": None,
         "changes": [],
@@ -486,6 +544,15 @@ def delegate_code(project: str, brief: str, model: str = "") -> str:
               if ev is not None]
     summary = code_stream.summarize(events).get("reply") or ""
     changes = _change_set(live_root, stage_dir)
+    if skipped_all:
+        # A file missing from the staging copy because the copy could
+        # not carry it is NOT a deletion the child made — without this
+        # filter the change set would report it deleted, and an apply
+        # would unlink the live original the child never even saw.
+        skip_set = set(skipped_all)
+        changes = [ch for ch in changes
+                   if not (ch["op"] == "deleted"
+                           and ch["path"] in skip_set)]
 
     test_state, test_tail = "not_run", ""
     if rc == 0 and changes and test_cmd:
@@ -501,7 +568,7 @@ def delegate_code(project: str, brief: str, model: str = "") -> str:
     _write_meta(area_id, meta)
     _audit("finish", area_id, project=proj.get("name"), model=ref,
            exit=rc, duration_s=duration, changed=len(changes),
-           test=test_state)
+           skipped=stage_skipped_total, test=test_state)
 
     head = (f"Error: the opencode run failed: {run_error}\n"
             if run_error else "")
@@ -515,6 +582,15 @@ def delegate_code(project: str, brief: str, model: str = "") -> str:
         f"changed files ({len(changes)}):",
         _format_changes(changes),
     ]
+    if stage_skipped:
+        more = (f" (+{stage_skipped_total - len(stage_skipped)} more)"
+                if stage_skipped_total > len(stage_skipped) else "")
+        out.append(
+            f"staging note: {stage_skipped_total} file(s) could not be "
+            "copied into the staging area and are MISSING from the "
+            f"staged copy: {', '.join(stage_skipped)}{more}. The child "
+            "cannot see or change them; if the task touches one, say so "
+            "instead of guessing.")
     diff = _bounded_diff(live_root, stage_dir, changes)
     if diff:
         out.append(f"diff (cap {DIFF_CAP} chars):\n{diff}")
@@ -699,4 +775,5 @@ ALL_TOOLS = [delegate_code, delegate_apply, delegate_discard]
 __all__ = [
     "delegate_code", "delegate_apply", "delegate_discard", "ALL_TOOLS",
     "RUN_TIMEOUT", "TEST_TIMEOUT", "DIFF_CAP", "COPY_EXCLUDE",
+    "STAGE_SKIPPED_CAP",
 ]

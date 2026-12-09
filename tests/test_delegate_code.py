@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -164,6 +165,86 @@ class TestStaging(_Base):
         self.assertIn("Work ONLY inside this directory", script)
         self.assertIn("sh tests/run.sh", script)
         self.assertIn(seen["workdir"], script)
+
+
+def _copy_failing(*bad_names):
+    """A shutil.copy stand-in that refuses the named files the way the
+    sdcard filesystem refused the owner's junk-named scratch file:
+    a plain OSError per file, which copytree aggregates into one
+    shutil.Error. Everything else delegates to the real copy."""
+    real_copy = shutil.copy
+
+    def fake(src, dst, *a, **kw):
+        if Path(src).name in bad_names:
+            raise OSError("[Errno 1] Operation not permitted")
+        return real_copy(src, dst, *a, **kw)
+
+    return fake
+
+
+class TestTolerantCopy(_Base):
+    BAD = "ll|pip install.sh"
+
+    def _live_with_bad_file(self):
+        (self.live / self.BAD).write_text("junk\n", encoding="utf-8")
+
+    def test_uncopyable_file_is_skipped_recorded_and_named(self):
+        self._live_with_bad_file()
+        self._add_passing_tests()
+        with patch.object(shutil, "copy", _copy_failing(self.BAD)):
+            out = self._delegate(fake=_fake_noop)
+        self.assertFalse(out.startswith("Error:"), out)
+        self.assertIn("staging note:", out)
+        self.assertIn(self.BAD, out)
+        area = self._area_id(out)
+        stage = self.stage_root / area
+        self.assertTrue((stage / "app.py").is_file())
+        self.assertFalse((stage / self.BAD).exists())
+        meta = json.loads((self.stage_root / f"{area}.meta.json")
+                          .read_text(encoding="utf-8"))
+        self.assertEqual(meta["stage_skipped"], [self.BAD])
+        # The skipped file is missing from staging, but it is NOT a
+        # deletion: the change set must not list it, and the live
+        # original stays untouched.
+        self.assertNotIn(self.BAD, [c["path"] for c in meta["changes"]])
+        self.assertTrue((self.live / self.BAD).is_file())
+
+    def test_skipped_list_is_bounded(self):
+        names = [f"bad{i:02d}|x.sh" for i in range(dc.STAGE_SKIPPED_CAP + 5)]
+        for name in names:
+            (self.live / name).write_text("junk\n", encoding="utf-8")
+        with patch.object(shutil, "copy", _copy_failing(*names)):
+            out = self._delegate(fake=_fake_noop)
+        self.assertFalse(out.startswith("Error:"), out)
+        self.assertIn(f"{len(names)} file(s) could not be copied", out)
+        meta = json.loads((self.stage_root
+                           / f"{self._area_id(out)}.meta.json")
+                          .read_text(encoding="utf-8"))
+        self.assertEqual(len(meta["stage_skipped"]), dc.STAGE_SKIPPED_CAP)
+        self.assertIn(f"+{len(names) - dc.STAGE_SKIPPED_CAP} more", out)
+
+    def test_total_copy_failure_still_errors(self):
+        def fail_all(src, dst, *a, **kw):
+            raise OSError("[Errno 1] Operation not permitted")
+
+        with patch.object(shutil, "copy", fail_all):
+            out = self._delegate(fake=_fake_noop)
+        self.assertTrue(out.startswith("Error:"), out)
+        self.assertIn("could not stage a copy of the project", out)
+        # Nothing staged, nothing kept: no area dir, no meta.
+        self.assertEqual(list(self.stage_root.glob("delegate-*")), [])
+
+
+class TestStagingRoot(unittest.TestCase):
+    def test_default_root_is_the_home_data_dir(self):
+        fake_home = Path(tempfile.mkdtemp(prefix="delegate-home-"))
+        with patch.object(dc, "_STAGING_ROOT", None), \
+                patch.dict(os.environ, {"HOME": str(fake_home)}):
+            self.assertEqual(dc._staging_root(),
+                             fake_home / ".ai-agent" / "delegate-staging")
+            self.assertEqual(dc._backup_dir("delegate-20260101-000000-abc123"),
+                             fake_home / ".ai-agent" / "delegate-staging"
+                             / "backups" / "delegate-20260101-000000-abc123")
 
 
 class TestEnvTokenRule(_Base):
