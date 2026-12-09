@@ -66,6 +66,10 @@ C_DIM = "\033[2m"
 C_RESET = "\033[0m"
 
 
+def greet(name):
+    return f"Hello, {name}!"
+
+
 class App:
     """REPL app with mode switching (agent, code)."""
 
