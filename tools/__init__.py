@@ -32,6 +32,7 @@ from tools.memory_agent import (
 )
 from tools.agents import ALL_TOOLS as AGENT_TOOLS
 from tools.delegate_code import ALL_TOOLS as DELEGATE_CODE_TOOLS
+from tools.routines import ALL_TOOLS as ROUTINE_TOOLS
 
 ALL_TOOLS = (
     list(FILE_TOOLS)
@@ -46,6 +47,7 @@ ALL_TOOLS = (
     + list(MEMORY_TOOLS)
     + list(AGENT_TOOLS)
     + list(DELEGATE_CODE_TOOLS)
+    + list(ROUTINE_TOOLS)
 )
 
 __all__ = [

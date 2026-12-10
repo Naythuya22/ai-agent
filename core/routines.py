@@ -1,0 +1,474 @@
+"""Voice routine reminders — schedule store, compose, fire (Release 36).
+
+The owner asked ညီ itself to wake him and remind him of meals and
+bedtime by voice: no Android alarm app, no fixed template text, no
+fallback line. When a routine fires, ညီ composes the Burmese line
+itself through its normal cloud seat machinery and speaks it with the
+Htet Myat voice (core/voice_tts.py). Exact-to-the-second timing is
+explicitly not required — the caller may prepare ahead.
+
+Who fires it: screen-off playback from Termux is impossible on the
+owner's HyperOS (device-proven 2026-12-10: wake-lock and notification
+both defer until the screen turns on), so the separate Launcher APK
+owns the clock and the speaker. This module is the ညီ side: the
+schedule store the owner edits by chatting (tools/routines.py), the
+effective-schedule view the APK polls (GET /api/routines), and the
+trigger that composes + synthesizes one firing into a WAV
+(POST /api/routines/trigger). Nothing here plays audio.
+
+Store: ``<CONFIG_DIR>/routines.json`` — standing times, one-day
+overrides, one-day skips. Defaults seed on first use. Writes are
+atomic (tmp + os.replace, the usage_store/key_manager pattern) and
+construction touches no filesystem: the file appears on first write,
+so importing this module is side-effect free. A corrupt or
+future-version file degrades to defaults in memory and is left alone
+on disk until the next explicit edit (migration-safe: unknown keys
+survive a round trip).
+
+Every firing appends one JSON line to
+``<CONFIG_DIR>/routine_log.jsonl`` (time, kind, composed text,
+success/failure) — the honest record, including LLM/TTS failures.
+There is deliberately NO template fallback: if composition fails,
+the caller gets the error and the log says so (owner's decision).
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from datetime import date, datetime, time as dtime, timedelta
+from pathlib import Path
+
+from core.log import get_logger
+
+log = get_logger("routines")
+
+STORE_NAME = "routines.json"
+LOG_NAME = "routine_log.jsonl"
+DATA_VERSION = 1
+
+# Routine kinds in day order, with the owner's Burmese labels. The
+# kind strings are the wire format (APK + tool + log); labels are for
+# the owner and for the compose prompt.
+KINDS = ("wake", "breakfast", "lunch", "dinner", "bedtime")
+LABELS = {
+    "wake": "မနက်နှိုးချိန်",
+    "breakfast": "မနက်စာ",
+    "lunch": "နေ့လယ်စာ",
+    "dinner": "ညစာ",
+    "bedtime": "အိပ်ချိန်",
+}
+# Owner-approved defaults (2026-12-10): wake 06:30 named by him, the
+# rest seeded as sensible defaults he will adjust by chatting.
+DEFAULT_TIMES = {
+    "wake": "06:30",
+    "breakfast": "07:30",
+    "lunch": "12:00",
+    "dinner": "18:30",
+    "bedtime": "22:30",
+}
+
+# Compose bounds: a spoken line, not an essay. The model is asked for
+# 1-3 short sentences; anything longer is trimmed at a sentence
+# boundary before TTS so a rambling generation cannot speak for a
+# minute. Timeout bounds the whole compose call (the backend's own
+# per-attempt socket timeouts still apply underneath).
+COMPOSE_MAX_CHARS = 400
+COMPOSE_TIMEOUT_S = 90.0
+COMPOSE_MAX_TOKENS = 220
+
+_lock = threading.RLock()
+
+
+def _config_dir() -> Path:
+    """config.CONFIG_DIR, resolved late so tests can retarget it."""
+    try:
+        import config
+        return Path(config.CONFIG_DIR)
+    except Exception:
+        return Path(os.environ.get("HOME", str(Path.home()))) / ".ai-agent"
+
+
+def store_path() -> Path:
+    return _config_dir() / STORE_NAME
+
+
+def log_path() -> Path:
+    return _config_dir() / LOG_NAME
+
+
+def parse_hhmm(value) -> str | None:
+    """Normalise "6:30" / "06:30" / "18:30" to "HH:MM", else None."""
+    if not isinstance(value, str):
+        return None
+    parts = value.strip().split(":")
+    if len(parts) != 2:
+        return None
+    try:
+        hour, minute = int(parts[0]), int(parts[1])
+    except ValueError:
+        return None
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _default_data() -> dict:
+    return {
+        "version": DATA_VERSION,
+        "standing": dict(DEFAULT_TIMES),
+        # {"2026-12-11": {"wake": "05:00"}} — one-day time overrides.
+        "overrides": {},
+        # {"2026-12-11": ["dinner"]} — one-day skips.
+        "skips": {},
+    }
+
+
+def _clean_day_map(raw, *, values_are_times: bool) -> dict:
+    """Keep only well-formed {date: {kind: HH:MM}} / {date: [kind]}."""
+    out: dict = {}
+    if not isinstance(raw, dict):
+        return out
+    for day, entry in raw.items():
+        try:
+            date.fromisoformat(str(day))
+        except ValueError:
+            continue
+        if values_are_times:
+            if not isinstance(entry, dict):
+                continue
+            kept = {}
+            for kind, hhmm in entry.items():
+                norm = parse_hhmm(hhmm)
+                if kind in KINDS and norm:
+                    kept[kind] = norm
+            if kept:
+                out[str(day)] = kept
+        else:
+            if not isinstance(entry, (list, tuple)):
+                continue
+            kept = [k for k in entry if k in KINDS]
+            if kept:
+                out[str(day)] = kept
+    return out
+
+
+def _normalise(data) -> dict:
+    """Coerce whatever was on disk into the current shape.
+
+    Unknown top-level keys are preserved (a newer build's fields must
+    survive an older build's edit); known fields are validated kind
+    by kind so one bad entry cannot take the whole schedule down.
+    """
+    if not isinstance(data, dict):
+        return _default_data()
+    out = dict(data)
+    standing = dict(DEFAULT_TIMES)
+    raw_standing = data.get("standing")
+    if isinstance(raw_standing, dict):
+        for kind in KINDS:
+            norm = parse_hhmm(raw_standing.get(kind))
+            if norm:
+                standing[kind] = norm
+    out["standing"] = standing
+    out["overrides"] = _clean_day_map(data.get("overrides"),
+                                      values_are_times=True)
+    out["skips"] = _clean_day_map(data.get("skips"),
+                                  values_are_times=False)
+    out["version"] = DATA_VERSION
+    return out
+
+
+def load() -> dict:
+    """The schedule data; defaults when absent/corrupt. Never raises,
+    never writes (seeding happens on first edit, not first read)."""
+    try:
+        raw = store_path().read_text(encoding="utf-8")
+    except OSError:
+        return _default_data()
+    try:
+        return _normalise(json.loads(raw))
+    except (ValueError, TypeError):
+        log.warning("routines.json is not valid JSON — using defaults "
+                    "in memory, file left untouched")
+        return _default_data()
+
+
+def _save(data: dict) -> None:
+    """Atomic write: tmp file in the same dir, then os.replace."""
+    path = store_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + f".tmp{os.getpid()}")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+                   encoding="utf-8")
+    os.replace(str(tmp), str(path))
+
+
+def _prune_past(data: dict, today: date) -> None:
+    """Drop override/skip days before today (they can never fire)."""
+    for field in ("overrides", "skips"):
+        days = data.get(field) or {}
+        for day in [d for d in days if d < today.isoformat()]:
+            del days[day]
+
+
+def set_standing(kind: str, hhmm: str) -> dict:
+    """Change a routine's everyday time. Returns the new data."""
+    norm = _require(kind, hhmm)
+    with _lock:
+        data = load()
+        data["standing"][kind] = norm
+        _prune_past(data, date.today())
+        _save(data)
+        return data
+
+
+def set_override(kind: str, hhmm: str, day: date) -> dict:
+    """One-day time override (e.g. tomorrow wake at 05:00)."""
+    norm = _require(kind, hhmm)
+    with _lock:
+        data = load()
+        data["overrides"].setdefault(day.isoformat(), {})[kind] = norm
+        # An explicit time for that day un-skips it.
+        skipped = data["skips"].get(day.isoformat()) or []
+        if kind in skipped:
+            skipped.remove(kind)
+            if not skipped:
+                data["skips"].pop(day.isoformat(), None)
+        _prune_past(data, date.today())
+        _save(data)
+        return data
+
+
+def set_skip(kind: str, day: date) -> dict:
+    """Skip one routine on one day."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown routine kind: {kind!r} "
+                         f"(valid: {', '.join(KINDS)})")
+    with _lock:
+        data = load()
+        skipped = data["skips"].setdefault(day.isoformat(), [])
+        if kind not in skipped:
+            skipped.append(kind)
+        # A skip supersedes a same-day override for that kind.
+        over = data["overrides"].get(day.isoformat()) or {}
+        over.pop(kind, None)
+        if not over:
+            data["overrides"].pop(day.isoformat(), None)
+        _prune_past(data, date.today())
+        _save(data)
+        return data
+
+
+def _require(kind: str, hhmm: str) -> str:
+    if kind not in KINDS:
+        raise ValueError(f"unknown routine kind: {kind!r} "
+                         f"(valid: {', '.join(KINDS)})")
+    norm = parse_hhmm(hhmm)
+    if not norm:
+        raise ValueError(f"invalid time {hhmm!r} — use HH:MM (24h)")
+    return norm
+
+
+def effective_day(data: dict, day: date) -> list[dict]:
+    """One day's effective routines, in time order.
+
+    Each entry: {kind, label, time ("HH:MM"), source
+    ("standing"|"override"), skipped (bool)}. Skipped entries stay
+    listed (the owner/APK should see the skip, not a silent hole).
+    """
+    iso = day.isoformat()
+    overrides = (data.get("overrides") or {}).get(iso) or {}
+    skipped = set((data.get("skips") or {}).get(iso) or [])
+    entries = []
+    for kind in KINDS:
+        if kind in overrides:
+            hhmm, source = overrides[kind], "override"
+        else:
+            hhmm, source = data["standing"][kind], "standing"
+        entries.append({
+            "kind": kind,
+            "label": LABELS[kind],
+            "time": hhmm,
+            "source": source,
+            "skipped": kind in skipped,
+        })
+    entries.sort(key=lambda e: (e["time"], KINDS.index(e["kind"])))
+    return entries
+
+
+def next_firing(data: dict, now: datetime) -> dict | None:
+    """The next non-skipped routine strictly after ``now``.
+
+    Searches today + the next 7 days (overrides/skips are one-day, so
+    a standing routine always exists within a day unless every kind
+    is skipped for a week — then None, stated honestly).
+    Returns {kind, label, date, time, at (ISO local datetime)}.
+    """
+    for offset in range(8):
+        day = now.date() + timedelta(days=offset)
+        for entry in effective_day(data, day):
+            if entry["skipped"]:
+                continue
+            hour, minute = (int(p) for p in entry["time"].split(":"))
+            at = datetime.combine(day, dtime(hour, minute))
+            if at > now:
+                return {
+                    "kind": entry["kind"],
+                    "label": entry["label"],
+                    "date": day.isoformat(),
+                    "time": entry["time"],
+                    "at": at.isoformat(timespec="seconds"),
+                }
+    return None
+
+
+def schedule_view(now: datetime | None = None) -> dict:
+    """The GET /api/routines payload: standing, today, tomorrow,
+    overrides, skips, next firing. Pure read."""
+    now = now or datetime.now()
+    data = load()
+    today, tomorrow = now.date(), now.date() + timedelta(days=1)
+    return {
+        "standing": {k: data["standing"][k] for k in KINDS},
+        "labels": dict(LABELS),
+        "today": {"date": today.isoformat(),
+                  "routines": effective_day(data, today)},
+        "tomorrow": {"date": tomorrow.isoformat(),
+                     "routines": effective_day(data, tomorrow)},
+        "overrides": data["overrides"],
+        "skips": data["skips"],
+        "next": next_firing(data, now),
+        "now": now.isoformat(timespec="seconds"),
+    }
+
+
+# ── compose ──────────────────────────────────────────────────────────
+
+_COMPOSE_SYSTEM = (
+    "You are ညီ, KoHtet's personal phone agent, speaking out loud to "
+    "him in Burmese. You compose ONE short spoken reminder line for a "
+    "daily routine moment. Rules: Burmese only; address him as အကို; "
+    "1-3 short sentences, warm and natural, different every time; no "
+    "markdown, no lists, no emoji, no English; write numbers as "
+    "Burmese words; output ONLY the spoken line, nothing else."
+)
+
+
+def compose_prompt(kind: str, now: datetime) -> str:
+    """The user turn handed to the cloud seat for one firing."""
+    weekday = now.strftime("%A")
+    return (
+        f"Routine moment: {kind} ({LABELS[kind]}). "
+        f"Local time now: {now:%Y-%m-%d %H:%M} ({weekday}), Asia/Yangon. "
+        f"Compose the spoken Burmese line for this moment."
+    )
+
+
+def trim_spoken(text: str, max_chars: int = COMPOSE_MAX_CHARS) -> str:
+    """Bound a composed line at a sentence boundary (။/၊/.)."""
+    text = " ".join((text or "").split())
+    if len(text) <= max_chars:
+        return text
+    cut = text[:max_chars]
+    for sep in ("။", "၊", "."):
+        idx = cut.rfind(sep)
+        if idx >= max_chars // 3:
+            return cut[:idx + 1].strip()
+    return cut.strip()
+
+
+def compose_line(kind: str, now: datetime | None = None,
+                 backend=None) -> str:
+    """Compose the spoken line via the normal cloud seat machinery.
+
+    ``backend`` is injectable for tests; by default a fresh
+    AgentBackend (the same one-shot pattern as reflect/summarize).
+    Raises on any failure — no template substitute, by owner's
+    decision. Bounded by COMPOSE_TIMEOUT_S around the step call.
+    """
+    if kind not in KINDS:
+        raise ValueError(f"unknown routine kind: {kind!r}")
+    now = now or datetime.now()
+    if backend is None:
+        from core.agent_backend import AgentBackend
+        backend = AgentBackend()
+    deadline = time.monotonic() + COMPOSE_TIMEOUT_S
+    step = backend.step(
+        system=_COMPOSE_SYSTEM,
+        messages=[{"role": "user",
+                   "content": compose_prompt(kind, now)}],
+        tools=[],
+        max_tokens=COMPOSE_MAX_TOKENS,
+    )
+    if time.monotonic() > deadline:
+        raise TimeoutError(
+            f"compose exceeded {COMPOSE_TIMEOUT_S:.0f}s bound")
+    text = trim_spoken(getattr(step, "text", "") or "")
+    if not text:
+        raise ValueError("model composed an empty line")
+    return text
+
+
+# ── fire ─────────────────────────────────────────────────────────────
+
+def _append_log(entry: dict) -> None:
+    """One JSON line per firing; a log failure never breaks firing."""
+    try:
+        path = log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with _lock, path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        log.warning("routine log append failed", exc_info=True)
+
+
+def fire(kind: str, now: datetime | None = None, *,
+         compose_fn=None, tts_fn=None) -> dict:
+    """Compose + synthesize one routine firing.
+
+    Returns {kind, text, wav (bytes), at}. Raises ValueError for an
+    unknown kind and whatever compose/TTS raise otherwise — after
+    logging the failure. ``compose_fn(kind, now) -> str`` and
+    ``tts_fn(text) -> bytes`` are injectable for tests; defaults are
+    the real LLM compose and the Htet Myat TTS.
+    """
+    if kind not in KINDS:
+        raise ValueError(f"unknown routine kind: {kind!r} "
+                         f"(valid: {', '.join(KINDS)})")
+    now = now or datetime.now()
+    entry = {
+        "at": now.isoformat(timespec="seconds"),
+        "kind": kind,
+        "label": LABELS[kind],
+        "text": None,
+        "ok": False,
+        "error": None,
+    }
+    try:
+        if compose_fn is None:
+            text = compose_line(kind, now)
+        else:
+            text = trim_spoken(compose_fn(kind, now) or "")
+            if not text:
+                raise ValueError("composed line was empty")
+        entry["text"] = text
+        if tts_fn is None:
+            from core import voice_tts
+            wav = voice_tts.synthesize_wav(text)
+        else:
+            wav = tts_fn(text)
+        if not wav:
+            raise ValueError("TTS produced no audio")
+    except Exception as exc:
+        entry["error"] = f"{type(exc).__name__}: {exc}"
+        _append_log(entry)
+        log.warning("routine %s firing failed: %s", kind, entry["error"])
+        raise
+    entry["ok"] = True
+    entry["wav_bytes"] = len(wav)
+    _append_log(entry)
+    log.info("routine %s fired: %s", kind, text)
+    return {"kind": kind, "text": text, "wav": wav,
+            "at": entry["at"]}

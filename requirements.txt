@@ -32,3 +32,12 @@ wcwidth==0.9.1
 
 # ── Markup safety ──────────────────────────────────────────
 MarkupSafe==3.0.3
+
+# ── Voice routines (Release 36, Htet Myat TTS) ─────────────
+# numpy + onnxruntime run the Nara Mini ONNX voice on-device.
+# Already present on the owner's Termux (verified 2026-12-10:
+# onnxruntime 1.32.0); imported lazily, so the app and test suite
+# run without them — only routine speech needs them. Model weights
+# (181 MB) are NOT in git: ~/.ai-agent/voice/htet-myat/ on device.
+# numpy
+# onnxruntime
