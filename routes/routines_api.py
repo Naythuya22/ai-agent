@@ -29,6 +29,13 @@ bp = Blueprint("routines_api", __name__)
 
 @bp.route("/api/routines", methods=["GET"])
 def api_routines():
+    # R37: the Launcher polls this every ~15 min; piggyback
+    # pre-composition of a near firing so the bell-time trigger
+    # returns instantly instead of composing for 10-60 s.
+    try:
+        routines.maybe_precompose()
+    except Exception:
+        log.warning("maybe_precompose failed", exc_info=True)
     return jsonify(routines.schedule_view())
 
 

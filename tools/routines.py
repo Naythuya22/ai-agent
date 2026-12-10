@@ -116,4 +116,30 @@ def set_routine(kind: str, time: str = "", when: str = "standing") -> str:
         return f"Error: {type(e).__name__}: {e}"
 
 
-ALL_TOOLS = (list_routines, set_routine)
+def speak(text: str = "", prompt: str = "") -> str:
+    """Speak out loud now in ညီ's own voice (အသံနဲ့ ပြောရန်).
+
+    Use whenever the owner asks to hear your voice or to say
+    something aloud (e.g. "အသံနဲ့ ပြောကြည့်ပါ", "အသံနဲ့
+    စမ်းပြောကြည့်", "ဒါကို အသံထွက် ဖတ်ပြ"). You compose the
+    Burmese line yourself — there is no template. Plays on the
+    phone speaker; works with the screen on (screen-off speaking
+    is the routine alarm's job).
+
+    Args:
+        text: Exact words to speak, only when the owner dictates
+            them verbatim. Leave empty to compose your own line.
+        prompt: What to talk about when composing (e.g. "မနက်စာ
+            စားဖို့ သတိပေး"). Leave both empty for a natural
+            voice-test line.
+    """
+    try:
+        from core import speak as speak_core
+        result = speak_core.speak(text=text or "", prompt=prompt or "")
+        return (f"Spoke aloud ({result['elapsed_s']}s): "
+                f"{result['text']}")
+    except Exception as e:
+        return f"Error: could not speak: {type(e).__name__}: {e}"
+
+
+ALL_TOOLS = (list_routines, set_routine, speak)

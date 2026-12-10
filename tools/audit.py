@@ -40,7 +40,7 @@ _BASELINE_TOOLS = (
     "propose_memory", "list_memory",
     "delegate_task", "delegate_tasks",
     "delegate_code", "delegate_apply", "delegate_discard",
-    "list_routines", "set_routine",
+    "list_routines", "set_routine", "speak",
 )
 
 try:

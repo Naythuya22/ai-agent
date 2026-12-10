@@ -125,6 +125,10 @@ def parse_hhmm(value) -> str | None:
 def _default_data() -> dict:
     return {
         "version": DATA_VERSION,
+        # R37: freshness stamp for the Launcher poll. revision bumps
+        # on every edit; updated_at is the wall-clock of that edit.
+        "revision": 0,
+        "updated_at": None,
         "standing": dict(DEFAULT_TIMES),
         # {"2026-12-11": {"wake": "05:00"}} — one-day time overrides.
         "overrides": {},
@@ -184,6 +188,10 @@ def _normalise(data) -> dict:
                                       values_are_times=True)
     out["skips"] = _clean_day_map(data.get("skips"),
                                   values_are_times=False)
+    rev = data.get("revision")
+    out["revision"] = rev if isinstance(rev, int) and rev >= 0 else 0
+    upd = data.get("updated_at")
+    out["updated_at"] = upd if isinstance(upd, str) and upd else None
     out["version"] = DATA_VERSION
     return out
 
@@ -204,7 +212,11 @@ def load() -> dict:
 
 
 def _save(data: dict) -> None:
-    """Atomic write: tmp file in the same dir, then os.replace."""
+    """Atomic write: tmp file in the same dir, then os.replace.
+    Every save is an edit: bump revision + updated_at (R37) so the
+    Launcher poll can tell the schedule changed."""
+    data["revision"] = int(data.get("revision") or 0) + 1
+    data["updated_at"] = datetime.now().isoformat(timespec="seconds")
     path = store_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".tmp{os.getpid()}")
@@ -339,6 +351,8 @@ def schedule_view(now: datetime | None = None) -> dict:
     data = load()
     today, tomorrow = now.date(), now.date() + timedelta(days=1)
     return {
+        "revision": data.get("revision", 0),
+        "updated_at": data.get("updated_at"),
         "standing": {k: data["standing"][k] for k in KINDS},
         "labels": dict(LABELS),
         "today": {"date": today.isoformat(),
@@ -431,6 +445,108 @@ def compose_line(kind: str, now: datetime | None = None,
         f"max_tokens={COMPOSE_MAX_TOKENS})")
 
 
+# ── pre-compose cache (R37) ──────────────────────────────────────────
+# Compose+TTS latency is 10-60 s; at 06:30 that is a late wake line.
+# The server has no scheduler thread, so pre-composition piggybacks
+# on the Launcher's schedule poll (GET /api/routines, every ~15 min
+# from v0.3): when the next firing is within PRECOMPOSE_WINDOW_S, a
+# background thread composes + synthesizes ahead and caches the WAV
+# keyed by (kind, date, scheduled time). fire() consumes a fresh
+# cache entry instead of composing at the bell. A schedule edit
+# changes the key, so a stale line for an old time never plays; the
+# entry also expires. Failure to pre-compose is logged and fire()
+# composes live as before — still no template substitute.
+
+PRECOMPOSE_WINDOW_S = 30 * 60
+PRECOMPOSE_TTL_S = 45 * 60
+
+_precomposed: dict[tuple, dict] = {}
+_precomposing: set[tuple] = set()
+
+
+def _precompose_key(firing: dict) -> tuple:
+    return (firing["kind"], firing["date"], firing["time"])
+
+
+def precompose_now(firing: dict, now: datetime | None = None, *,
+                   compose_fn=None, tts_fn=None) -> bool:
+    """Compose+synthesize one firing into the cache (synchronous;
+    the async wrapper below is what the poll path calls)."""
+    key = _precompose_key(firing)
+    now = now or datetime.now()
+    with _lock:
+        if key in _precomposing:
+            return False
+        _precomposing.add(key)
+    try:
+        kind = firing["kind"]
+        if compose_fn is None:
+            text = compose_line(kind, now)
+        else:
+            text = trim_spoken(compose_fn(kind, now) or "")
+            if not text:
+                raise ValueError("composed line was empty")
+        if tts_fn is None:
+            from core import voice_tts
+            wav = voice_tts.synthesize_wav(text)
+        else:
+            wav = tts_fn(text)
+        if not wav:
+            raise ValueError("TTS produced no audio")
+    except Exception as exc:
+        log.warning("pre-compose %s failed: %s", key,
+                    f"{type(exc).__name__}: {exc}")
+        return False
+    finally:
+        with _lock:
+            _precomposing.discard(key)
+    with _lock:
+        _precomposed[key] = {
+            "text": text, "wav": wav,
+            "expires": time.monotonic() + PRECOMPOSE_TTL_S,
+        }
+    log.info("pre-composed %s: %s", key, text)
+    return True
+
+
+def maybe_precompose(now: datetime | None = None) -> bool:
+    """Poll-path hook: if the next firing is near and not cached,
+    start a background pre-compose. Returns True if one started."""
+    now = now or datetime.now()
+    firing = next_firing(load(), now)
+    if not firing:
+        return False
+    at = datetime.fromisoformat(firing["at"])
+    if not (0 < (at - now).total_seconds() <= PRECOMPOSE_WINDOW_S):
+        return False
+    key = _precompose_key(firing)
+    with _lock:
+        entry = _precomposed.get(key)
+        if entry and entry["expires"] > time.monotonic():
+            return False
+        if key in _precomposing:
+            return False
+    threading.Thread(
+        target=precompose_now, args=(firing, now),
+        name=f"precompose-{firing['kind']}", daemon=True).start()
+    return True
+
+
+def _take_precomposed(kind: str, now: datetime) -> dict | None:
+    """Fresh cache entry for this kind firing now, else None.
+    Matches on kind+date with the scheduled time within the TTL
+    window before now, so an edited-away time cannot match."""
+    today = now.date()
+    effective = {e["kind"]: e["time"]
+                 for e in effective_day(load(), today)}
+    want = (kind, today.isoformat(), effective.get(kind))
+    with _lock:
+        for key in list(_precomposed):
+            if _precomposed[key]["expires"] <= time.monotonic():
+                del _precomposed[key]
+        return _precomposed.pop(want, None)
+
+
 # ── fire ─────────────────────────────────────────────────────────────
 
 def _append_log(entry: dict) -> None:
@@ -467,20 +583,26 @@ def fire(kind: str, now: datetime | None = None, *,
         "error": None,
     }
     try:
-        if compose_fn is None:
-            text = compose_line(kind, now)
+        cached = (_take_precomposed(kind, now)
+                  if compose_fn is None and tts_fn is None else None)
+        if cached is not None:
+            text, wav = cached["text"], cached["wav"]
+            entry["precomposed"] = True
         else:
-            text = trim_spoken(compose_fn(kind, now) or "")
-            if not text:
-                raise ValueError("composed line was empty")
+            if compose_fn is None:
+                text = compose_line(kind, now)
+            else:
+                text = trim_spoken(compose_fn(kind, now) or "")
+                if not text:
+                    raise ValueError("composed line was empty")
+            if tts_fn is None:
+                from core import voice_tts
+                wav = voice_tts.synthesize_wav(text)
+            else:
+                wav = tts_fn(text)
+            if not wav:
+                raise ValueError("TTS produced no audio")
         entry["text"] = text
-        if tts_fn is None:
-            from core import voice_tts
-            wav = voice_tts.synthesize_wav(text)
-        else:
-            wav = tts_fn(text)
-        if not wav:
-            raise ValueError("TTS produced no audio")
     except Exception as exc:
         entry["error"] = f"{type(exc).__name__}: {exc}"
         _append_log(entry)
