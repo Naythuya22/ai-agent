@@ -61,7 +61,7 @@ ok(block.includes('renderPromptTier'), 'the settings block renders the tier pane
 ok(block.includes('prompt_tier_mode:tierMode'), 'save sends the chosen tier mode');
 
 console.log('--- existing features ---');
-['id="voice-btn"', 'id="attach-btn"', 'id="image-btn"', 'id="add-btn"',
+['id="stt-btn"', 'id="attach-btn"', 'id="image-btn"', 'id="add-btn"',
  'id="send-btn"', 'id="sel-bar"', 'id="sel-all"', 'id="session-list"',
  'id="proj-modal"', 'id="drawer"', 'id="viewer"', 'id="image-chip"',
  'id="attach-chip"', 'data-mode="agent"', 'data-mode="code"'

@@ -62,7 +62,7 @@ ok(!main.includes("'/api/settings/model'") &&
    'the indicator no longer reads the settings config (the old static source)');
 
 console.log('--- existing features ---');
-['id="voice-btn"', 'id="attach-btn"', 'id="image-btn"', 'id="send-btn"',
+['id="stt-btn"', 'id="attach-btn"', 'id="image-btn"', 'id="send-btn"',
  'data-mode="code"', 'data-mode="agent"', 'id="settings-btn"', 'id="sel-bar"'
 ].forEach(s => ok(html.includes(s), 'still present: ' + s));
 
