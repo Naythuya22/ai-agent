@@ -176,6 +176,17 @@ def _normalise_list_entry(provider: str, entry) -> dict | None:
     kind = kind_from_id(mid)
     free = None
     context = entry.get("context_length")
+    # OpenRouter also reports the window of the provider that would
+    # actually serve the request (top_provider.context_length). It can
+    # be LOWER than the headline figure, and it is the number worth
+    # learning: an overstated window turns into provider 400s at send
+    # time, an understated one only into slightly earlier trimming.
+    top = entry.get("top_provider")
+    if isinstance(top, dict):
+        effective = top.get("context_length")
+        if (isinstance(effective, (int, float))
+                and not isinstance(effective, bool) and effective > 0):
+            context = effective
     image_input = False
     arch = entry.get("architecture")
     if isinstance(arch, dict):
@@ -249,6 +260,35 @@ def normalise(provider: str, data) -> list:
                            key=lambda i: created[i] or 0, reverse=True)
             out = [out[i] for i in order]
     return out
+
+
+def learn_context_limits(models, base_url: str = "") -> None:
+    """Persist discovered context windows in the registry's learned store.
+
+    Discovery already holds the provider's own numbers; without this
+    hand-off the registry only learns a window when a request bounces
+    off it (record_limit on a context error), and a too-LOW fallback
+    guess never bounces — it just trims early forever. Writing the
+    discovered values here makes describe_limit answer "runtime"
+    (provider-reported) from the first fetch. Never raises: a failed
+    hand-off must not fail the fetch that produced the list.
+    """
+    try:
+        from core import model_registry as MR
+    except Exception:
+        return
+    for m in models or []:
+        try:
+            if not isinstance(m, dict):
+                continue
+            mid, ctx = m.get("id"), m.get("context")
+            if not mid or not isinstance(ctx, int) or ctx <= 0:
+                continue
+            if MR.learned_limit(mid, base_url) == ctx:
+                continue
+            MR.record_limit(mid, base_url, limit=ctx)
+        except Exception:
+            continue
 
 
 def fallback_models(provider: str, presets: dict) -> list:

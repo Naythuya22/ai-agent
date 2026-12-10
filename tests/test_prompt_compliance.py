@@ -83,10 +83,16 @@ class CoreRulesSurviveCase(unittest.TestCase):
         # The fast tier's multi-file batch rule is a behaviour, not
         # verbosity — trimming must not have removed it.
         self.assertIn("ONCE PER FILE", P.load_prompt("cloud_fast"))
-        # The local tier's syntax examples and window budget stay.
+        # The local tier's syntax examples and window budget stay —
+        # but the budget claim is model-neutral now: the hardcoded
+        # "Gemma 4B, 8K window" wording went stale the moment the
+        # local model could be swapped, so the prompt defers to the
+        # context meter instead of naming a model and a number.
         local = P.load_prompt("local")
         self.assertIn('read_file(path=', local)
-        self.assertIn("8K window", local)
+        self.assertIn("context meter", local)
+        self.assertNotIn("8K window", local)
+        self.assertNotIn("Gemma 4B", local)
         # The strong tier keeps its depth treatment.
         strong = P.load_prompt("cloud_strong")
         self.assertIn("deepest correct answer", strong)

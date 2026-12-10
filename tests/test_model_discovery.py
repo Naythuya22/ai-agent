@@ -145,6 +145,26 @@ class NormaliseTests(unittest.TestCase):
         self.assertIs(by_id["deepseek/deepseek-chat"]["free"], True)
         self.assertEqual(by_id["openai/gpt-4o"]["kind"], "chat")
 
+    def test_openrouter_top_provider_context_wins(self):
+        payload = {"data": [
+            {"id": "acme/big-model", "name": "Acme Big", "created": 100,
+             "context_length": 200000,
+             "top_provider": {"context_length": 131072},
+             "architecture": {"modality": "text->text"},
+             "pricing": {"prompt": "0", "completion": "0"}},
+            {"id": "acme/no-top", "name": "Acme Plain", "created": 90,
+             "context_length": 64000,
+             "top_provider": {"context_length": None},
+             "architecture": {"modality": "text->text"},
+             "pricing": {"prompt": "0", "completion": "0"}},
+        ]}
+        by_id = {m["id"]: m for m in MD.normalise("openrouter", payload)}
+        # The routed provider's effective limit beats the headline:
+        # it is the number a request actually has to fit.
+        self.assertEqual(by_id["acme/big-model"]["context"], 131072)
+        # No usable top_provider value ⇒ the headline stands.
+        self.assertEqual(by_id["acme/no-top"]["context"], 64000)
+
     def test_openrouter_newest_first(self):
         out = MD.normalise("openrouter", OPENROUTER_MODELS)
         self.assertEqual([m["id"] for m in out],
@@ -370,6 +390,63 @@ class ListModelsCase(unittest.TestCase):
         # The preset list CONTAINS deepseek-chat, but a fallback list is
         # not evidence about the account — status stays unknown.
         self.assertEqual(out["stored_model_status"], "unknown")
+
+
+class LearnLimitsTests(unittest.TestCase):
+    """Discovery → registry: a live fetch teaches the context budget.
+
+    Without the hand-off, describe_limit answers the 128K fallback
+    guess for any model the table lacks, and a too-low guess never
+    self-corrects (nothing ever bounces off it). After one fetch the
+    same question must answer "runtime" with the provider's own
+    effective number.
+    """
+
+    PAYLOAD = {"data": [
+        {"id": "acme/big-model", "name": "Acme Big", "created": 100,
+         "context_length": 200000,
+         "top_provider": {"context_length": 131072},
+         "architecture": {"modality": "text->text"},
+         "pricing": {"prompt": "0", "completion": "0"}},
+    ]}
+    BASE = "https://openrouter.ai/api/v1"
+
+    def setUp(self):
+        from core import model_registry as MR
+        self.MR = MR
+        self._old_override = MR._PATH_OVERRIDE
+        d = Path(tempfile.mkdtemp(prefix="learn-limits-"))
+        MR._PATH_OVERRIDE = d / "model_limits.json"
+        MR.reset_limits()
+        self.km = KeyManager()
+        if self.km.path.exists():
+            self.km.path.unlink()
+        self.km.add_key("openrouter", ORKEY, "or")
+        self.km.save()
+        self.cache_path = MD.default_path()
+        if self.cache_path.exists():
+            self.cache_path.unlink()
+
+    def tearDown(self):
+        MR = self.MR
+        MR.reset_limits()
+        MR._PATH_OVERRIDE = self._old_override
+        MR.reset_limits()
+        if self.cache_path.exists():
+            self.cache_path.unlink()
+
+    def test_live_fetch_records_the_effective_limit_as_runtime(self):
+        MR = self.MR
+        before = MR.describe_limit("acme/big-model", self.BASE)
+        self.assertNotEqual(before["source"], "runtime")
+        be = AgentBackend(keys=self.km, net_state=lambda: "online",
+                          http_get=get_stub(self.PAYLOAD))
+        out = be.list_models("openrouter")
+        self.assertEqual(out["source"], "live")
+        after = MR.describe_limit("acme/big-model", self.BASE)
+        self.assertEqual(after["source"], "runtime")
+        # The effective (top_provider) value, not the 200000 headline.
+        self.assertEqual(after["limit"], 131072)
 
 
 class EndpointTests(unittest.TestCase):

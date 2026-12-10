@@ -1,4 +1,4 @@
-## Tier: local (Gemma 4B, 8K window)
+## Tier: local (on-device model, small window)
 
 RULES
 - Tool needed? One call. Wait. Use output only.
@@ -22,5 +22,5 @@ def total_price(items):
     return total
 
 BUDGET
-- 8K window. If context >80%, wrap up — no new tool chains.
+- Small local window (see the context meter). If context >80%, wrap up — no new tool chains.
 - Task needs 5+ tool calls? Tell the user first.

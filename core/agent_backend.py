@@ -2838,6 +2838,10 @@ class AgentBackend:
             # (proxy page, changed shape) — degrade, don't trust it.
             raise CloudError("bad_response",
                              "empty model list from %s" % provider)
+        # Hand the provider-reported windows to the registry's learned
+        # store, so the context budget uses them (source "runtime")
+        # instead of a table entry or the 128K fallback guess.
+        MD.learn_context_limits(models, base)
         return models
 
     def list_models(self, provider: str, refresh: bool = False) -> dict:

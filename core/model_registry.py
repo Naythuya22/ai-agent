@@ -12,9 +12,11 @@ Resolution order (first hit wins):
    ``~/.ai-agent/model_limits.json`` (an unknown model that answered "maximum
    context length is N" is learned once and never guessed again)
 1. exact     — the model name is in :data:`MODEL_CONTEXT_LIMITS`
-2. prefix    — the longest registry key that is a prefix of the model name
-   (``deepseek-flash-2026`` → ``deepseek-flash``, ``gpt-4o-2024-08-06`` →
-   ``gpt-4o``)
+2. prefix    — the longest registry key that prefixes the model name at
+   a boundary (``deepseek-flash-2026`` → ``deepseek-flash``,
+   ``gpt-4o-2024-08-06`` → ``gpt-4o``); a continuation carrying its own
+   size claim (``phi-3-mini-128k``) names a different model and never
+   inherits the base entry
 3. endpoint  — nothing known about the model, so the endpoint decides:
    local → :data:`LOCAL_CONTEXT_DEFAULT`, cloud → :data:`UNKNOWN_CLOUD_DEFAULT`,
    unknown host → :data:`UNKNOWN_CLOUD_DEFAULT` (a cloud-shaped guess is far
@@ -340,6 +342,13 @@ _LIMIT_PATTERNS = (
     re.compile(r"maximum of\s*([0-9][0-9,_]*)\s*tokens", re.I),
     # "… 130000 tokens > 65536 tokens" — the limit is the *last* group.
     re.compile(r"[0-9][0-9,_]*\s*tokens\s*>\s*([0-9][0-9,_]*)", re.I),
+    # Gemini: "The input token count (250000) exceeds the maximum number
+    # of tokens allowed (200000)" — the allowed number is the window.
+    # Without this, Gemini overflows were detected (is_context_error)
+    # but never learned from: record_limit stored nothing and the retry
+    # fell back to the blind shrink factor.
+    re.compile(r"maximum number of tokens allowed\s*\(?\s*([0-9][0-9,_]*)",
+               re.I),
 )
 
 # Words that mean "the request did not fit", not "you sent bad JSON".
@@ -391,13 +400,33 @@ def _exact(name: str) -> int | None:
     return MODEL_CONTEXT_LIMITS.get(name)
 
 
+# After a matched key, a continuation is legitimate only at a name
+# boundary AND only when it does not carry its own size claim. The
+# boundary half kills sibling names that merely share a stem
+# ("command-a2" after "command-a"); the size half kills window
+# variants ("phi-3-mini-128k" after "phi-3-mini") — that model's whole
+# point is a different window, so inheriting the base entry's 4K would
+# silently trim it to a fraction of its real budget. Dated snapshots
+# ("-2026", "-2024-08-06") and channel aliases ("-latest", ":free")
+# share the base model's window and still match.
+_PREFIX_SEPS = "-.:/"
+_SIZE_TOKEN_RE = re.compile(r"[0-9][0-9,_]*\s*[km]\b", re.I)
+
+
 def _prefix(name: str) -> tuple[str, int] | None:
-    """Longest registry key that is a prefix of ``name``."""
+    """Longest registry key that prefixes ``name`` at a boundary."""
     best = None
     for key, limit in MODEL_CONTEXT_LIMITS.items():
-        if name == key or name.startswith(key):
-            if best is None or len(key) > len(best[0]):
-                best = (key, limit)
+        if name == key:
+            matched = True
+        elif name.startswith(key):
+            rest = name[len(key):]
+            matched = (rest[0] in _PREFIX_SEPS
+                       and not _SIZE_TOKEN_RE.search(rest))
+        else:
+            matched = False
+        if matched and (best is None or len(key) > len(best[0])):
+            best = (key, limit)
     return best
 
 

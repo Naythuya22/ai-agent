@@ -87,6 +87,29 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual(info["source"], "prefix")
         self.assertEqual(info["limit"], 200_000)
 
+    def test_dated_variant_of_a_table_model_still_prefix_matches(self):
+        info = MR.describe_limit("deepseek-flash-2026", "", limits={})
+        self.assertEqual(info["source"], "prefix")
+        self.assertEqual(info["matched"], "deepseek-flash")
+        self.assertEqual(info["limit"], 64_000)
+
+    def test_size_variant_does_not_inherit_the_base_window(self):
+        """phi-3-mini-128k is a different model from phi-3-mini (4K).
+
+        The suffix carries its own size claim; inheriting the base
+        entry would trim a 128K model to a 4K budget, silently.
+        """
+        info = MR.describe_limit("phi-3-mini-128k", "", limits={})
+        self.assertNotEqual(info["source"], "prefix")
+        self.assertNotEqual(info["limit"], 4_000)
+        self.assertEqual(info["limit"], MR.UNKNOWN_CLOUD_DEFAULT)
+
+    def test_sibling_name_sharing_a_stem_does_not_match(self):
+        """'command-a2' merely starts with 'command-a' — no boundary."""
+        info = MR.describe_limit("command-a2", "", limits={})
+        self.assertNotEqual(info["source"], "prefix")
+        self.assertNotEqual(info["limit"], 256_000)
+
     def test_runtime_layer_beats_the_table(self):
         info = MR.describe_limit("gemini-2.5-flash", "", limits={
             MR.store_key("gemini-2.5-flash"): 32_000})
@@ -154,6 +177,9 @@ class ErrorTextTests(unittest.TestCase):
         msg = ("RESOURCE_EXHAUSTED: The input token count (250000) exceeds the "
                "maximum number of tokens allowed (200000).")
         self.assertTrue(MR.is_context_error(msg))
+        # The allowed number is the window — and it must be LEARNED,
+        # not just detected, or the context retry shrinks blindly.
+        self.assertEqual(MR.parse_limit(msg), 200_000)
 
     def test_comparison_form_takes_the_limit_not_the_request(self):
         """'130000 tokens > 65536 tokens' — the smaller number is the window."""

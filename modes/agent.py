@@ -205,6 +205,11 @@ AGENT_SYSTEM = """__PERSONA__
              You may add one recommendation line per entry.
     STEP 4 — You may NOT list a capability as missing unless the
              tool output says so. No guessing.
+    STEP 5 — Exception: if OTHER tool output in this same turn
+             contradicts capability_list() (for example, a tool it
+             calls missing just ran successfully), report the
+             conflict instead of repeating the contradicted claim.
+             Name both sides; do not silently prefer either.
 - Do NOT claim you lack the ability to analyze or recommend. You
   have it. Use the tool to get facts, then reason on them.
 - Never write a negative self-statement ("I cannot ...", "I am
