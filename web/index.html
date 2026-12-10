@@ -228,6 +228,8 @@ footer{position:relative;padding:12px 12px 16px;background:var(--bg);border-top:
 
 /* ── Settings (hybrid backend) ── */
 #settings-btn{text-align:left}
+#update-version{font-size:13px;color:var(--text-2);margin-bottom:8px}
+#update-notes{font-size:13px;color:var(--text);white-space:pre-line;word-break:break-word;background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:11px 14px;margin-bottom:8px;line-height:1.6}
 .set-row{margin-bottom:14px}
 .set-label{display:block;font-size:12px;color:var(--text-2);margin-bottom:5px}
 .set-hint{font-size:11px;color:var(--text-2);margin:5px 0 0;line-height:1.5}
@@ -582,6 +584,11 @@ footer{position:relative;padding:12px 12px 16px;background:var(--bg);border-top:
 <div id="file-tree" class="file-tree"><div class="ft-empty">Open the ☰ menu after picking a Code-mode project.</div></div>
 <h3>Settings</h3>
 <button class="cmd" id="settings-btn" data-cmd="settings">&#9881;&#65039; Settings</button>
+<h3>Update</h3>
+<div id="update-version">လက်ရှိ version —</div>
+<button class="cmd" id="update-check-btn" data-cmd="update-check" type="button">Update စစ်မည်</button>
+<div id="update-notes" style="display:none"></div>
+<button class="cmd" id="update-install-btn" data-cmd="update-install" type="button" style="display:none">Download &amp; install</button>
 <h3 id="cmd-toggle" style="cursor:pointer">Commands <span id="cmd-arrow">▸</span></h3>
 <div id="cmd-list" style="display:none">
 <button class="cmd" data-cmd="memory">/memory</button><button class="cmd" data-cmd="skills">/skills</button>
@@ -1311,7 +1318,7 @@ if(_tx)_tx.addEventListener('click',function(){
 menuBtn.addEventListener('click',function(){drawer.classList.add('open');loadSessions();updateCtxButtons();try{loadFileTree()}catch(e){}});
 drawer.addEventListener('click',function(e){if(e.target===drawer)drawer.classList.remove('open')});
 document.querySelectorAll('.ctx-btn').forEach(function(btn){btn.addEventListener('click',function(){setContextSize(parseInt(btn.dataset.size,10))})});
-document.querySelectorAll('.cmd').forEach(function(btn){btn.addEventListener('click',function(){drawer.classList.remove('open');var c=btn.dataset.cmd;if(c==='close')return;if(c==='settings'){openSettings();return}runCommand(c)})});
+document.querySelectorAll('.cmd').forEach(function(btn){btn.addEventListener('click',function(){var c=btn.dataset.cmd;if(c==='update-check'||c==='update-install')return;drawer.classList.remove('open');if(c==='close')return;if(c==='settings'){openSettings();return}runCommand(c)})});
 // Release 9.1 — the Commands section is collapsed by default, so the
 // drawer stays short for the everyday entries (Sessions, Files,
 // Settings); the nine shortcut buttons live one tap away under the
@@ -1332,6 +1339,77 @@ document.querySelectorAll('.cmd').forEach(function(btn){btn.addEventListener('cl
   show(was);
   head.addEventListener('click',function(){show(list.style.display==='none')});
 })();
+// ── Update in menu (Release 38) ─────────────────────────────────────
+// The Launcher overlay update button covered the chat, so update lives
+// in this drawer now. The native side (ညီ app WebView bridge,
+// window.NyiNative) does the checking/downloading and reports back by
+// calling window.__nyiUpdateInfo({current, latest, notes, available}).
+// In a plain browser there is no bridge — say so honestly instead of
+// pretending to check. Notes are rendered with textContent ONLY: they
+// come from the network (release notes) and must never become HTML.
+(function(){
+  var verEl=document.getElementById('update-version');
+  var notesEl=document.getElementById('update-notes');
+  var checkBtn=document.getElementById('update-check-btn');
+  var installBtn=document.getElementById('update-install-btn');
+  if(!verEl||!notesEl||!checkBtn||!installBtn)return;
+  var BROWSER_MSG='ဒါက browser ထဲကမို့ update စစ်လို့ မရပါ။ ညီ app ထဲကနေ စစ်ပါ။';
+  function showNotes(text){notesEl.textContent=text;notesEl.style.display=''}
+  function cmpVer(a,b){
+    var pa=String(a).replace(/^v/i,'').split('.'),pb=String(b).replace(/^v/i,'').split('.');
+    for(var i=0;i<Math.max(pa.length,pb.length);i++){
+      var na=parseInt(pa[i],10)||0,nb=parseInt(pb[i],10)||0;
+      if(na!==nb)return na<nb?-1:1;
+    }
+    return 0;
+  }
+  window.__nyiUpdateInfo=function(info){
+    try{
+      if(typeof info==='string')info=JSON.parse(info);
+      if(!info||typeof info!=='object')return;
+      var current=info.current?String(info.current):'';
+      var latest=info.latest?String(info.latest):'';
+      var line='လက်ရှိ version '+(current||'—');
+      if(latest)line+=' · အသစ် version '+latest;
+      verEl.textContent=line;
+      var available=(typeof info.available==='boolean')?info.available
+        :!!(current&&latest&&cmpVer(latest,current)>0);
+      installBtn.style.display=available?'':'none';
+      if(info.notes)showNotes(String(info.notes));
+      else if(available)showNotes('Update အသစ် ရပါပြီ။');
+      else if(latest)showNotes('နောက်ဆုံး version သုံးနေပါတယ်။');
+    }catch(e){}
+  };
+  function bridge(){return (window.NyiNative&&typeof window.NyiNative==='object')?window.NyiNative:null}
+  checkBtn.addEventListener('click',function(){
+    var b=bridge();
+    if(b&&typeof b.checkUpdate==='function'){
+      showNotes('စစ်နေပါတယ်...');
+      try{b.checkUpdate()}catch(e){showNotes(BROWSER_MSG)}
+    }else showNotes(BROWSER_MSG);
+  });
+  installBtn.addEventListener('click',function(){
+    var b=bridge();
+    if(b&&typeof b.installUpdate==='function'){
+      try{b.installUpdate()}catch(e){showNotes(BROWSER_MSG)}
+    }else showNotes(BROWSER_MSG);
+  });
+  // Show the installed version as soon as the drawer opens, when the
+  // bridge can tell us (function or plain string, both guarded).
+  function refreshCurrent(){
+    try{
+      var b=bridge();if(!b)return;
+      var v=null;
+      if(typeof b.currentVersion==='function')v=b.currentVersion();
+      else if(typeof b.currentVersion==='string')v=b.currentVersion;
+      else if(typeof b.getVersion==='function')v=b.getVersion();
+      if(v)verEl.textContent='လက်ရှိ version '+String(v);
+    }catch(e){}
+  }
+  if(typeof menuBtn!=='undefined'&&menuBtn)menuBtn.addEventListener('click',refreshCurrent);
+  refreshCurrent();
+})();
+// ── end update-in-menu ──────────────────────────────────────────────
 document.getElementById('sel-all').addEventListener('click',selectAll);
 document.getElementById('sel-del').addEventListener('click',function(){deleteSelected()});
 document.getElementById('sel-cancel').addEventListener('click',cancelSel);
