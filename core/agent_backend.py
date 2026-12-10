@@ -339,7 +339,7 @@ class Step:
     def __init__(self, text: str = "", tool_calls: list | None = None,
                  usage: dict | None = None, model: str = "",
                  provider: str = "", key_id: str = "",
-                 reasoning: str = ""):
+                 reasoning: str = "", finish_reason: str = ""):
         self.text = text or ""
         self.tool_calls = tool_calls or []   # [{"function":{"name","arguments"}}]
         self.usage = usage or {}
@@ -350,6 +350,12 @@ class Step:
         # the API refuses the next turn (`400 ... must be passed back
         # to the API`) unless it is replayed with the assistant turn.
         self.reasoning = reasoning or ""
+        # Why generation stopped ("stop"/"length"/...), "" when the
+        # provider did not say. R36.1: a reasoning seat can spend a
+        # small max_tokens entirely on thinking and return empty text
+        # with finish_reason="length" — callers need this to tell a
+        # truncated-empty reply from a genuinely empty one.
+        self.finish_reason = finish_reason or ""
         # F14: seconds step() spent waiting out a rate limit before this
         # step succeeded (0.0 when it never waited). The turn loops debit
         # their per-turn wait budget by it.
@@ -1176,7 +1182,10 @@ class OpenAIAdapter(Adapter):
             model=data.get("model") or model,
             provider=self.provider,
             key_id=key_id,
-            reasoning=msg.get("reasoning_content") or "",
+            # DeepSeek: reasoning_content; OpenRouter: reasoning.
+            reasoning=msg.get("reasoning_content")
+            or msg.get("reasoning") or "",
+            finish_reason=choice.get("finish_reason") or "",
         )
 
     def request_stream(self, *, key, model, system, messages, tools,
@@ -1307,7 +1316,8 @@ class GeminiAdapter(Adapter):
         if u.get("candidatesTokenCount") is not None:
             usage["completion_tokens"] = u.get("candidatesTokenCount")
         return Step(text=text, tool_calls=calls, usage=usage,
-                    model=model, provider=self.provider, key_id=key_id)
+                    model=model, provider=self.provider, key_id=key_id,
+                    finish_reason=cand.get("finishReason") or "")
 
     def request_stream(self, *, key, model, system, messages, tools,
                        max_tokens, http=None, http_stream=None):
@@ -1434,7 +1444,8 @@ class AnthropicAdapter(Adapter):
         if u.get("output_tokens") is not None:
             usage["completion_tokens"] = u.get("output_tokens")
         return Step(text=text, tool_calls=calls, usage=usage,
-                    model=model, provider=self.provider, key_id=key_id)
+                    model=model, provider=self.provider, key_id=key_id,
+                    finish_reason=data.get("stop_reason") or "")
 
     def request_stream(self, *, key, model, system, messages, tools,
                        max_tokens, http=None, http_stream=None):

@@ -76,7 +76,15 @@ DEFAULT_TIMES = {
 # per-attempt socket timeouts still apply underneath).
 COMPOSE_MAX_CHARS = 400
 COMPOSE_TIMEOUT_S = 90.0
-COMPOSE_MAX_TOKENS = 220
+# R36.1 (device-proven 2026-12-10): 220 was consumed entirely by
+# Ember's reasoning — trigger returned 502 "model composed an empty
+# line" while chat on the same seat worked, because chat steps get
+# config.agent_max_tokens() (8192). Reasoning tokens count against
+# max_tokens on OpenRouter, so the budget must cover thinking PLUS
+# the line. 2048 matches the other bounded one-shot call in
+# modes/agent.py (min(2048, agent_max_tokens)); the spoken text is
+# still trimmed to COMPOSE_MAX_CHARS before TTS.
+COMPOSE_MAX_TOKENS = 2048
 
 _lock = threading.RLock()
 
@@ -395,20 +403,32 @@ def compose_line(kind: str, now: datetime | None = None,
         from core.agent_backend import AgentBackend
         backend = AgentBackend()
     deadline = time.monotonic() + COMPOSE_TIMEOUT_S
-    step = backend.step(
-        system=_COMPOSE_SYSTEM,
-        messages=[{"role": "user",
-                   "content": compose_prompt(kind, now)}],
-        tools=[],
-        max_tokens=COMPOSE_MAX_TOKENS,
-    )
-    if time.monotonic() > deadline:
-        raise TimeoutError(
-            f"compose exceeded {COMPOSE_TIMEOUT_S:.0f}s bound")
-    text = trim_spoken(getattr(step, "text", "") or "")
-    if not text:
-        raise ValueError("model composed an empty line")
-    return text
+    # One retry on an empty line: a reasoning seat can still spend a
+    # whole budget thinking (finish_reason="length", empty text), and
+    # a fresh attempt usually lands. Still no template substitute —
+    # a second empty raises with the diagnosis attached.
+    last_step = None
+    for _attempt in range(2):
+        step = backend.step(
+            system=_COMPOSE_SYSTEM,
+            messages=[{"role": "user",
+                       "content": compose_prompt(kind, now)}],
+            tools=[],
+            max_tokens=COMPOSE_MAX_TOKENS,
+        )
+        if time.monotonic() > deadline:
+            raise TimeoutError(
+                f"compose exceeded {COMPOSE_TIMEOUT_S:.0f}s bound")
+        text = trim_spoken(getattr(step, "text", "") or "")
+        if text:
+            return text
+        last_step = step
+    raise ValueError(
+        "model composed an empty line after 2 attempts "
+        f"(finish_reason={getattr(last_step, 'finish_reason', '')!r}, "
+        f"usage={getattr(last_step, 'usage', {})!r}, "
+        f"reasoning_chars={len(getattr(last_step, 'reasoning', '') or '')}, "
+        f"max_tokens={COMPOSE_MAX_TOKENS})")
 
 
 # ── fire ─────────────────────────────────────────────────────────────

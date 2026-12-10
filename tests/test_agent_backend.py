@@ -447,6 +447,17 @@ class AdapterTests(BackendCase):
         step = AB.OpenAIAdapter().parse(data, model="m", key_id="k")
         self.assertEqual(step.reasoning, "hmm")
 
+    def test_openai_parse_reads_finish_reason_and_openrouter_reasoning(self):
+        # R36.1: reasoning seat truncated at max_tokens — empty text,
+        # finish_reason="length", OpenRouter's `reasoning` field.
+        data = {"choices": [{"finish_reason": "length", "message": {
+            "content": "", "reasoning": "thinking…"}}],
+            "usage": {"completion_tokens": 220}}
+        step = AB.OpenRouterAdapter().parse(data, model="m", key_id="k")
+        self.assertEqual(step.text, "")
+        self.assertEqual(step.finish_reason, "length")
+        self.assertEqual(step.reasoning, "thinking…")
+
     def test_openai_parse_rejects_empty_response(self):
         with self.assertRaises(CloudError):
             AB.OpenAIAdapter().parse({"choices": []}, model="m", key_id="k")

@@ -214,6 +214,51 @@ class ComposeAndFire(_TempConfigDir):
             backend=FakeBackend())
         self.assertLessEqual(len(text), routines.COMPOSE_MAX_CHARS)
         self.assertTrue(text.endswith("။"))
+        # R36.1: budget must cover reasoning + line (220 starved Ember).
+        self.assertGreaterEqual(routines.COMPOSE_MAX_TOKENS, 1024)
+
+    def test_compose_retries_once_on_empty_then_succeeds(self):
+        class FakeStep:
+            def __init__(self, text, finish_reason=""):
+                self.text = text
+                self.finish_reason = finish_reason
+                self.usage = {"completion_tokens": 220}
+                self.reasoning = "thinking…"
+        steps = [FakeStep("", "length"),
+                 FakeStep("အကို အိပ်ချိန် ရောက်ပါပြီ။", "stop")]
+        calls = []
+
+        class FakeBackend:
+            def step(self, **kw):
+                calls.append(kw)
+                return steps[len(calls) - 1]
+        text = routines.compose_line(
+            "bedtime", datetime(2026, 12, 10, 22, 30),
+            backend=FakeBackend())
+        self.assertEqual(len(calls), 2)
+        self.assertIn("အိပ်ချိန်", text)
+
+    def test_compose_empty_twice_raises_with_diagnosis(self):
+        class FakeStep:
+            text = ""
+            finish_reason = "length"
+            usage = {"completion_tokens": 2048}
+            reasoning = "x" * 500
+        calls = []
+
+        class FakeBackend:
+            def step(self, **kw):
+                calls.append(kw)
+                return FakeStep()
+        with self.assertRaises(ValueError) as cm:
+            routines.compose_line(
+                "bedtime", datetime(2026, 12, 10, 22, 30),
+                backend=FakeBackend())
+        self.assertEqual(len(calls), 2)
+        msg = str(cm.exception)
+        self.assertIn("finish_reason='length'", msg)
+        self.assertIn("completion_tokens", msg)
+        self.assertIn("reasoning_chars=500", msg)
 
 
 class Endpoints(_TempConfigDir):
