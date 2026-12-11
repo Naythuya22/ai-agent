@@ -33,6 +33,8 @@ from tools.memory_agent import (
 from tools.agents import ALL_TOOLS as AGENT_TOOLS
 from tools.delegate_code import ALL_TOOLS as DELEGATE_CODE_TOOLS
 from tools.routines import ALL_TOOLS as ROUTINE_TOOLS
+from tools.finance import ALL_TOOLS as FINANCE_TOOLS
+from tools.finance_add import ALL_TOOLS as FINANCE_ADD_TOOLS
 
 ALL_TOOLS = (
     list(FILE_TOOLS)
@@ -48,6 +50,8 @@ ALL_TOOLS = (
     + list(AGENT_TOOLS)
     + list(DELEGATE_CODE_TOOLS)
     + list(ROUTINE_TOOLS)
+    + list(FINANCE_TOOLS)
+    + list(FINANCE_ADD_TOOLS)
 )
 
 __all__ = [

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import array
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -117,6 +118,8 @@ class Transcribe(_TempConfigDir):
             stt.transcribe_wav(make_wav(1.0))
         self.assertIn("/api/stt/download", str(cm.exception))
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy"),
+                         "numpy not installed (Termux pkg / CI pip)")
     def test_fake_session_transcribes(self):
         d = stt.model_dir()
         d.mkdir(parents=True)

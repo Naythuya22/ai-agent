@@ -48,6 +48,29 @@ bp = Blueprint("chat", __name__)
 
 log = get_logger("routes.chat")
 
+
+# A2UI-lite: cards queued by tools (tools/a2ui.py) travel to the
+# UI on this side channel only — never into the model context.
+# Stored as {"role": "card"}, which every context builder skips,
+# so old-chat replay can redraw the card (buttons stale).
+def _drain_cards(agent_mode):
+    try:
+        from tools.a2ui import drain_cards
+        cards = drain_cards()
+    except Exception:
+        return []
+    for c in cards:
+        agent_mode._messages.append({"role": "card", "card": c})
+    return cards
+
+
+def _clear_cards():
+    try:
+        from tools.a2ui import drain_cards
+        drain_cards()
+    except Exception:
+        pass
+
 # Read-only, always "agent": no code path assigns to it (pre-existing).
 _current_mode = "agent"
 
@@ -368,6 +391,7 @@ def api_agent_stream():
         # the prompt tier resolve once and stay put if the turn falls back to
         # the on-device model half way through.
         agent_mode.begin_turn(msg)
+        _clear_cards()  # A2UI-lite: no card leaks across turns
         # Batch 4.2i-B (H2): parity with the v2 route (L708). The
         # v1 SSE route drives the turn itself, so it must also clear
         # the per-turn tool cache — otherwise Local Only, Cloud
@@ -419,6 +443,14 @@ def api_agent_stream():
             events, trace = _tool_events(agent_mode._messages[before_len:])
             for ev in events:
                 yield _sse(ev)
+            _cards = _drain_cards(agent_mode)  # A2UI-lite
+            for _card in _cards:
+                yield _sse({"type": "card", "card": _card})
+            if _cards:
+                try:
+                    agent_mode._save_turn()  # persist card entries
+                except Exception:
+                    pass
             # Same order as the local path: filter per chunk, validate,
             # then the whole-string sanitiser on what survived.
             vcloud = BurmeseValidator()
@@ -589,6 +621,8 @@ def api_agent_stream():
                         # instead of losing the tool work above.
                         agent_mode._save_checkpoint()
                         yield _sse({"type": "tool_result", "tool": name, "result": result[:500], "result_len": len(result)})
+                        for _card in _drain_cards(agent_mode):  # A2UI-lite
+                            yield _sse({"type": "card", "card": _card})
                         current_input = {"role": "tool", "name": name, "content": result}
 
                 if not done:
@@ -727,6 +761,7 @@ def api_agent_stream_v2():
                 # turn so the prompt tier resolves once and stays put.
                 agent_mode.begin_turn(msg)
                 agent_mode._clear_turn_cache()
+                _clear_cards()  # A2UI-lite
                 # The same user-message shape v1's _turn() stores. We track
                 # its index so the fallback path can roll it back: otherwise
                 # v1's _try_cloud appends a second copy and the UI shows the
@@ -745,6 +780,8 @@ def api_agent_stream_v2():
                                 "args": payload.get("args", {}),
                                 "result": payload.get("result", ""),
                             })
+                            for _card in _drain_cards(agent_mode):  # A2UI-lite
+                                yield _frame("card", {"card": _card})
                         elif kind == "tool_error":
                             # Verbatim tool-error surfacing: the client
                             # renders the tool's exact error text as its

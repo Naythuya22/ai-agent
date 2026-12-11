@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from unittest import mock
 
@@ -92,12 +92,13 @@ class ScheduleRevision(_TempConfigDir):
 
 
 class Precompose(_TempConfigDir):
-    def _firing(self, kind="dinner", day="2026-12-10", time="18:30"):
+    def _firing(self, kind="dinner", day=None, time="18:30"):
+        day = day or date.today().isoformat()  # set_override prunes past
         return {"kind": kind, "date": day, "time": time,
                 "at": f"{day}T{time}:00", "label": "ညစာ"}
 
     def test_fire_consumes_precomposed_without_composing(self):
-        now = datetime(2026, 12, 10, 18, 30)
+        now = datetime.combine(date.today(), datetime.min.time()).replace(hour=18, minute=30)
         ok = routines.precompose_now(
             self._firing(), now,
             compose_fn=lambda k, n: "အကို ညစာ စားရအောင်",
@@ -113,7 +114,7 @@ class Precompose(_TempConfigDir):
         self.assertIn("ညစာ", out["text"])
 
     def test_edited_time_invalidates_cache(self):
-        now = datetime(2026, 12, 10, 18, 30)
+        now = datetime.combine(date.today(), datetime.min.time()).replace(hour=18, minute=30)
         routines.precompose_now(
             self._firing(), now,
             compose_fn=lambda k, n: "အကို ညစာ",
@@ -126,13 +127,13 @@ class Precompose(_TempConfigDir):
         def boom(kind, now):
             raise RuntimeError("provider down")
         ok = routines.precompose_now(
-            self._firing(), datetime(2026, 12, 10, 18, 10),
+            self._firing(), datetime.combine(date.today(), datetime.min.time()).replace(hour=18, minute=10),
             compose_fn=boom, tts_fn=lambda t: FAKE_WAV)
         self.assertFalse(ok)
         self.assertEqual(routines._precomposed, {})
 
     def test_maybe_precompose_only_when_near(self):
-        far = datetime(2026, 12, 10, 10, 0)
+        far = datetime.combine(date.today(), datetime.min.time()).replace(hour=10)
         self.assertFalse(routines.maybe_precompose(far))
 
 

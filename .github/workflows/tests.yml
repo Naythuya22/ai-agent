@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
-        run: pip install -r requirements.txt
+        run: pip install -r requirements.txt numpy
       - name: Backend suite (no model, no network needed)
         run: sh tests/run.sh
       - name: Eval harness (stub, answer-quality gate)

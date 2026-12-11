@@ -121,19 +121,23 @@ class OverrideSkipExpiry(_TempConfigDir):
         self.assertEqual(len(data["skips"]), 0)
 
     def test_next_firing_skips_skipped_and_past(self):
-        now = datetime(2026, 12, 10, 6, 0)
+        # Relative to today: set_skip prunes past dates, so a hardcoded
+        # day turns into a time-bomb the next morning (R40 fix).
+        today = date.today()
+        now = datetime.combine(today, datetime.min.time()).replace(hour=6)
         data = routines.load()
         nxt = routines.next_firing(data, now)
         self.assertEqual(nxt["kind"], "wake")
-        self.assertEqual(nxt["at"], "2026-12-10T06:30:00")
-        routines.set_skip("wake", date(2026, 12, 10))
+        self.assertEqual(nxt["at"], f"{today.isoformat()}T06:30:00")
+        routines.set_skip("wake", today)
         nxt = routines.next_firing(routines.load(), now)
         self.assertEqual(nxt["kind"], "breakfast")
         # After bedtime, next is tomorrow's wake.
         nxt = routines.next_firing(
-            routines.load(), datetime(2026, 12, 10, 23, 0))
+            routines.load(), now.replace(hour=23))
         self.assertEqual(nxt["kind"], "wake")
-        self.assertEqual(nxt["date"], "2026-12-11")
+        self.assertEqual(nxt["date"],
+                         (today + timedelta(days=1)).isoformat())
 
 
 class TextCleaning(unittest.TestCase):
@@ -177,7 +181,7 @@ class TextCleaning(unittest.TestCase):
 class ComposeAndFire(_TempConfigDir):
     def test_fire_composes_synthesizes_and_logs(self):
         result = routines.fire(
-            "wake", datetime(2026, 12, 10, 6, 30),
+            "wake", datetime.combine(date.today(), datetime.min.time()).replace(hour=6, minute=30),
             compose_fn=lambda kind, now: "အကို မနက် ခြောက်နာရီခွဲ ထိုးပါပြီ။",
             tts_fn=lambda text: b"RIFFfake-wav")
         self.assertEqual(result["wav"], b"RIFFfake-wav")
@@ -210,7 +214,7 @@ class ComposeAndFire(_TempConfigDir):
                 assert kw["max_tokens"] == routines.COMPOSE_MAX_TOKENS
                 return FakeStep()
         text = routines.compose_line(
-            "dinner", datetime(2026, 12, 10, 18, 30),
+            "dinner", datetime.combine(date.today(), datetime.min.time()).replace(hour=18, minute=30),
             backend=FakeBackend())
         self.assertLessEqual(len(text), routines.COMPOSE_MAX_CHARS)
         self.assertTrue(text.endswith("။"))
@@ -233,7 +237,7 @@ class ComposeAndFire(_TempConfigDir):
                 calls.append(kw)
                 return steps[len(calls) - 1]
         text = routines.compose_line(
-            "bedtime", datetime(2026, 12, 10, 22, 30),
+            "bedtime", datetime.combine(date.today(), datetime.min.time()).replace(hour=22, minute=30),
             backend=FakeBackend())
         self.assertEqual(len(calls), 2)
         self.assertIn("အိပ်ချိန်", text)
@@ -252,7 +256,7 @@ class ComposeAndFire(_TempConfigDir):
                 return FakeStep()
         with self.assertRaises(ValueError) as cm:
             routines.compose_line(
-                "bedtime", datetime(2026, 12, 10, 22, 30),
+                "bedtime", datetime.combine(date.today(), datetime.min.time()).replace(hour=22, minute=30),
                 backend=FakeBackend())
         self.assertEqual(len(calls), 2)
         msg = str(cm.exception)
@@ -273,7 +277,7 @@ class Endpoints(_TempConfigDir):
 
     def test_trigger_returns_wav(self):
         fake = {"kind": "wake", "text": "x", "wav": b"RIFFdata",
-                "at": "2026-12-10T06:30:00"}
+                "at": f"{date.today().isoformat()}T06:30:00"}
         with mock.patch.object(routines, "fire", return_value=fake):
             resp = client.post("/api/routines/trigger",
                                json={"kind": "wake"})

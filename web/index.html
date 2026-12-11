@@ -916,6 +916,135 @@ function renderMarkdown(text){
 }
 function appendMsg(text,kind){if(kind==='user')setChatPinned(true);clearWelcome();var d=document.createElement('div');d.className='msg '+kind;if(kind==='assistant'){d.innerHTML=renderMarkdown(text)}else{d.textContent=text}chatEl.appendChild(d);scrollBottom();return d}
 function appendTyping(){clearWelcome();var d=document.createElement('div');d.className='msg assistant';d.innerHTML='<span class="typing">thinking</span>';chatEl.appendChild(d);scrollBottom();return d}
+
+// A2UI-lite Stage 2 renderer (catalog v2; v1 balance cards still
+// render for old-chat replay). Card text is drawn with textContent
+// ONLY — never innerHTML. Buttons carry an allowlisted action id;
+// the prompt sent is fixed here, never from the card. Colors use the
+// theme CSS vars, so dark/light both work.
+var A2UI_ACTIONS={
+  finance_detail:'အကြွေးနဲ့ စုငွေ ပန်းတိုင် အသေးစိတ် ပြပါ',
+  finance_month:'ဒီလ ဝင်ငွေ ထွက်ငွေ ပြပါ',
+  finance_balance:'ငွေ ဘယ်လောက် ရှိလဲ',
+  finance_debts:'အကြွေး အသေးစိတ် ပြပါ',
+  finance_goals:'စုငွေ ပန်းတိုင် ပြပါ',
+  finance_recent:'နောက်ဆုံး စာရင်းတွေ ပြပါ',
+  confirm_delete:'ဟုတ်ကဲ့ ဖျက်ပါ',
+  confirm_keep:'မဖျက်ဘူး ထားလိုက်ပါ'
+};
+var A2UI_TYPES={finance_balance:1,finance_month:1,finance_debts:1,
+  finance_goals:1,finance_recent:1,confirm:1};
+function a2uiNum(v){return (typeof v==='number'&&isFinite(v))?v:null}
+function a2uiKyat(v){var n=a2uiNum(v);return n===null?'—':n.toLocaleString('en-US')+' ကျပ်'}
+function a2uiStr(v){return typeof v==='string'?v:''}
+function appendCard(card,stale){
+  if(!card||(card.v!==1&&card.v!==2)||!A2UI_TYPES[card.type])return null;
+  if(card.v===1&&card.type!=='finance_balance')return null;
+  if(typeof card.title!=='string')return null;
+  clearWelcome();
+  var d=document.createElement('div');d.className='msg assistant a2ui-card';
+  d.style.cssText='background:var(--bg-2,#fff);color:var(--text,#111);'+
+    'border:1px solid var(--border,#ccc);border-radius:12px;'+
+    'padding:12px 14px;max-width:92%';
+  function row(label,value,bold,color){
+    var r=document.createElement('div');
+    r.style.cssText='display:flex;justify-content:space-between;gap:16px;padding:2px 0'+
+      (bold?';font-weight:700;font-size:17px':'');
+    var a=document.createElement('span');a.textContent=label;
+    var b=document.createElement('span');b.textContent=value;
+    if(color)b.style.color=color;
+    r.appendChild(a);r.appendChild(b);d.appendChild(r);
+  }
+  function bar(pct,color){
+    var track=document.createElement('div');
+    track.style.cssText='height:8px;border-radius:4px;margin:2px 0 6px;'+
+      'background:var(--track,#e1e5ea)';
+    var fill=document.createElement('div');
+    var p=Math.max(0,Math.min(100,a2uiNum(pct)||0));
+    fill.style.cssText='height:8px;border-radius:4px;width:'+p+'%;'+
+      'background:'+(color||'var(--accent,#0b8469)');
+    track.appendChild(fill);d.appendChild(track);
+  }
+  function rows(list){return Array.isArray(list)?list.slice(0,12):[]}
+  row(card.title,'',true);
+  if(card.type==='finance_balance'){
+    row('စုစုပေါင်း',a2uiKyat(card.total),true);
+    rows(card.wallets).forEach(function(w){
+      if(w&&typeof w.name==='string')row(w.name,a2uiKyat(w.balance),false);
+    });
+    row('ရစရာ / ပေးစရာ',a2uiKyat(card.receivable)+' / '+a2uiKyat(card.payable),false);
+    row('အသားတင် ပိုင်ဆိုင်မှု',a2uiKyat(card.net_worth),false);
+  }else if(card.type==='finance_month'){
+    row('ဝင်ငွေ',a2uiKyat(card.income),false,'var(--accent,#0b8469)');
+    row('ထွက်ငွေ',a2uiKyat(card.expense),false,'var(--crit,#d93025)');
+    row('ကျန်',a2uiKyat(card.net),true);
+    rows(card.categories).forEach(function(c){
+      if(!c||typeof c.name!=='string')return;
+      row(c.name+' ('+(c.kind==='income'?'ဝင်':'ထွက်')+')',a2uiKyat(c.total),false);
+      bar(c.pct,c.kind==='income'?'var(--accent,#0b8469)':'var(--crit,#d93025)');
+    });
+  }else if(card.type==='finance_debts'){
+    row('ရစရာ စုစုပေါင်း',a2uiKyat(card.receivable),false,'var(--accent,#0b8469)');
+    row('ပေးစရာ စုစုပေါင်း',a2uiKyat(card.payable),false,'var(--crit,#d93025)');
+    rows(card.rows).forEach(function(r){
+      if(!r||typeof r.person!=='string')return;
+      var label=(r.direction==='owe_me'?'ရစရာ · ':'ပေးစရာ · ')+r.person+
+        (a2uiStr(r.due)?' · '+r.due:'');
+      row(label,a2uiKyat(r.remaining),false);
+    });
+  }else if(card.type==='finance_goals'){
+    rows(card.rows).forEach(function(r){
+      if(!r||typeof r.name!=='string')return;
+      row(r.name,a2uiKyat(r.saved)+' / '+a2uiKyat(r.target)+
+        ' ('+(a2uiNum(r.pct)||0)+'%)',false);
+      bar(r.pct);
+      row('ကျန်သေး',a2uiKyat(r.remaining),false);
+    });
+  }else if(card.type==='finance_recent'){
+    rows(card.rows).forEach(function(r){
+      if(!r||typeof r.label!=='string')return;
+      var when=a2uiStr(r.date)+(a2uiStr(r.time)?' '+r.time:'');
+      var sign=r.type==='income'?'+':(r.type==='transfer'?'⇄':'-');
+      var label=when+' · '+r.label+(r.source==='nyi'?' · ညီ ထည့်တာ':'');
+      row(label,sign+a2uiKyat(r.amount),false,
+        r.type==='income'?'var(--accent,#0b8469)':
+        (r.type==='expense'?'var(--crit,#d93025)':''));
+    });
+  }else if(card.type==='confirm'){
+    var q=document.createElement('div');
+    q.style.cssText='padding:4px 0';
+    q.textContent=a2uiStr(card.question);d.appendChild(q);
+  }
+  if(a2uiStr(card.age_note)){
+    var age=document.createElement('div');
+    age.style.cssText='color:var(--text-2,#666);font-size:12px;padding-top:4px';
+    age.textContent=card.age_note;d.appendChild(age);
+  }
+  var btns=Array.isArray(card.buttons)?card.buttons.slice(0,3):[];
+  var barEl=document.createElement('div');
+  barEl.style.cssText='display:flex;gap:8px;padding-top:8px;flex-wrap:wrap';
+  btns.forEach(function(b){
+    if(!b||!A2UI_ACTIONS[b.action])return;
+    var btn=document.createElement('button');btn.type='button';
+    btn.textContent=a2uiStr(b.label);
+    var danger=b.action==='confirm_delete';
+    btn.style.cssText='border:0;border-radius:8px;padding:6px 14px;'+
+      'cursor:pointer;font-family:inherit;color:var(--accent-on,#fff);'+
+      'background:'+(danger?'var(--crit,#d93025)':'var(--accent,#0b8469)');
+    if(stale){btn.disabled=true;btn.style.opacity='.45';
+      btn.style.cursor='default';btn.title='အဟောင်း ကတ် — ခလုတ် မရတော့ပါ'}
+    btn.addEventListener('click',function(){
+      if(stale||state.busy)return;
+      barEl.querySelectorAll('button').forEach(function(x){
+        x.disabled=true;x.style.opacity='.45'});
+      send(A2UI_ACTIONS[b.action]);
+    });
+    barEl.appendChild(btn);
+  });
+  if(barEl.childNodes.length)d.appendChild(barEl);
+  chatEl.appendChild(d);scrollBottom();return d;
+}
+
 function appendToolTrace(trace){clearWelcome();trace.forEach(function(t){var d=document.createElement('div');d.className='msg tool';if(t.type==='call'){var a=JSON.stringify(t.args||{});if(a.length>120)a=a.slice(0,120)+'\u2026';d.textContent='\ud83d\udd27 '+t.tool+'  '+a}else{d.textContent='\u2705 '+t.tool+'  '+(t.result_len||0)+' chars';if(t.result)d.title=t.result.slice(0,300)}chatEl.appendChild(d)});scrollBottom()}
 var statusTextEl=document.getElementById('status-text');
 var activityEl=document.getElementById('activity');
@@ -2113,6 +2242,8 @@ async function sendStream(text,mode){
           var a=JSON.stringify(evt.args||{});
           if(a.length>120)a=a.slice(0,120)+'\u2026';
           appendMsg('\ud83d\udd27 '+evt.tool+'  '+a,'tool');
+        }else if(evt.type==='card'){
+          appendCard(evt.card,false);
         }else if(evt.type==='tool_result'){
           setActivity('thinking','Thinking…');
           appendMsg('\u2705 '+evt.tool+'  '+(evt.result_len||0)+' chars','tool');
@@ -2270,7 +2401,7 @@ async function showHistory(){
     appendMsg('--- History ('+msgs.length+' msgs) ---','system');
     for(var i=0;i<msgs.length;i++){
       var m=msgs[i];
-      appendMsg(m.text||'',m.role==='user'?'user':'assistant');
+      if(m.role==='card'){appendCard(m.card,true)}else{appendMsg(m.text||'',m.role==='user'?'user':'assistant')}
     }
     appendMsg('--- End ---','system');
     setStatus('ready');
@@ -2700,7 +2831,7 @@ async function loadHistory(){
     clearWelcome();
     for(var i=0;i<msgs.length;i++){
       var m=msgs[i];
-      appendMsg(m.text||'',m.role==='user'?'user':'assistant');
+      if(m.role==='card'){appendCard(m.card,true)}else{appendMsg(m.text||'',m.role==='user'?'user':'assistant')}
     }
     setStatus('loaded '+msgs.length+' messages');
   }catch(e){}
@@ -2721,7 +2852,7 @@ async function loadCodeHistory(){
     if(!msgs.length){setStatus('ready — no code history yet');return}
     for(var i=0;i<msgs.length;i++){
       var m=msgs[i];
-      appendMsg(m.text||'',m.role==='user'?'user':'assistant');
+      if(m.role==='card'){appendCard(m.card,true)}else{appendMsg(m.text||'',m.role==='user'?'user':'assistant')}
     }
     setStatus('loaded '+msgs.length+' code messages');
   }catch(e){}

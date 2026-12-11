@@ -41,6 +41,9 @@ _BASELINE_TOOLS = (
     "delegate_task", "delegate_tasks",
     "delegate_code", "delegate_apply", "delegate_discard",
     "list_routines", "set_routine", "speak",
+    "finance_balance", "finance_month", "finance_debts",
+    "finance_goals", "finance_recent", "finance_delete_last",
+    "finance_delete", "finance_add",
 )
 
 try:
