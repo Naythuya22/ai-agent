@@ -36,6 +36,7 @@ from tools.routines import ALL_TOOLS as ROUTINE_TOOLS
 from tools.finance import ALL_TOOLS as FINANCE_TOOLS
 from tools.finance_add import ALL_TOOLS as FINANCE_ADD_TOOLS
 from tools.screen import ALL_TOOLS as SCREEN_TOOLS
+from tools.stt_dict_tools import ALL_TOOLS as STT_DICT_TOOLS
 
 ALL_TOOLS = (
     list(FILE_TOOLS)
@@ -54,6 +55,7 @@ ALL_TOOLS = (
     + list(FINANCE_TOOLS)
     + list(FINANCE_ADD_TOOLS)
     + list(SCREEN_TOOLS)
+    + list(STT_DICT_TOOLS)
 )
 
 __all__ = [

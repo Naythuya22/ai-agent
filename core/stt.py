@@ -89,6 +89,14 @@ def model_dir() -> Path:
     return _config_dir() / "stt"
 
 
+def _dict_path() -> str:
+    try:
+        from core import stt_dict
+        return str(stt_dict.dict_path())
+    except Exception:
+        return ""
+
+
 def model_present() -> bool:
     d = model_dir()
     return all((d / name).is_file() for name in MODEL_FILES)
@@ -99,6 +107,7 @@ def status() -> dict:
         "available": model_present(),
         "model_dir": str(model_dir()),
         "files": list(MODEL_FILES),
+        "dict_path": _dict_path(),
     }
 
 
@@ -292,4 +301,11 @@ def transcribe_wav(data: bytes) -> str:
     with _session_lock:
         out = sess.run(None, {input_name: audio})[0]
     ids = out.reshape(-1) if out.ndim <= 2 else out.argmax(axis=-1).reshape(-1)
-    return decode_ids(ids, id2tok)
+    text = decode_ids(ids, id2tok)
+    # R42: instant dictionary correction (names/shop words), no LLM.
+    try:
+        from core import stt_dict
+        text = stt_dict.correct_text(text)
+    except Exception:
+        log.warning("stt_dict correction failed; raw transcript used", exc_info=True)
+    return text

@@ -210,13 +210,13 @@ class TestTool(unittest.TestCase):
         for image_id in ids[1:]:
             self.assertIsNotNone(pop_staged(image_id))
 
-    def test_registered_as_tool_43(self):
+    def test_registered_as_tool_43(self):  # count updated R42
         from tools import ALL_TOOLS
         from tools.audit import _BASELINE_TOOLS
-        self.assertEqual(len(ALL_TOOLS), 43)
+        self.assertEqual(len(ALL_TOOLS), 46)
         self.assertIn("screen_look", [t.__name__ for t in ALL_TOOLS])
         self.assertIn("screen_look", _BASELINE_TOOLS)
-        self.assertEqual(len(_BASELINE_TOOLS), 43)
+        self.assertEqual(len(_BASELINE_TOOLS), 46)
 
 
 def backend_with_vision(providers):
