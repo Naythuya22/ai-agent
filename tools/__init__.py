@@ -35,6 +35,7 @@ from tools.delegate_code import ALL_TOOLS as DELEGATE_CODE_TOOLS
 from tools.routines import ALL_TOOLS as ROUTINE_TOOLS
 from tools.finance import ALL_TOOLS as FINANCE_TOOLS
 from tools.finance_add import ALL_TOOLS as FINANCE_ADD_TOOLS
+from tools.screen import ALL_TOOLS as SCREEN_TOOLS
 
 ALL_TOOLS = (
     list(FILE_TOOLS)
@@ -52,6 +53,7 @@ ALL_TOOLS = (
     + list(ROUTINE_TOOLS)
     + list(FINANCE_TOOLS)
     + list(FINANCE_ADD_TOOLS)
+    + list(SCREEN_TOOLS)
 )
 
 __all__ = [

@@ -44,6 +44,7 @@ _BASELINE_TOOLS = (
     "finance_balance", "finance_month", "finance_debts",
     "finance_goals", "finance_recent", "finance_delete_last",
     "finance_delete", "finance_add",
+    "screen_look",
 )
 
 try:

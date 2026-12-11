@@ -1,0 +1,219 @@
+"""Finance query tools for agent mode (Stage 4.2, read-only).
+
+Reads the snapshot exported by the Finance app bridge (Stage 4.1):
+  /storage/emulated/0/Download/FinanceBridge/finance-snapshot.json
+  ~/storage/downloads/FinanceBridge/finance-snapshot.json  (Termux symlink)
+Override with FINANCE_SNAPSHOT_PATH env var (used by tests).
+
+Never writes anything. Every answer carries the snapshot age, and a
+staleness warning when exportedAt is older than STALE_AFTER_HOURS.
+"""
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+
+STALE_AFTER_HOURS = 24
+
+_CANDIDATES = (
+    "/storage/emulated/0/Download/FinanceBridge/finance-snapshot.json",
+    "~/storage/downloads/FinanceBridge/finance-snapshot.json",
+    "/sdcard/Download/FinanceBridge/finance-snapshot.json",
+)
+
+
+def _snapshot_path() -> Path | None:
+    env = os.environ.get("FINANCE_SNAPSHOT_PATH")
+    if env:
+        p = Path(env).expanduser()
+        return p if p.is_file() else None
+    for cand in _CANDIDATES:
+        p = Path(cand).expanduser()
+        if p.is_file():
+            return p
+    return None
+
+
+def _load() -> dict | str:
+    p = _snapshot_path()
+    if p is None:
+        return ("Error: finance-snapshot.json မတွေ့ပါ။ Finance app → ဆက်တင် → "
+                "ညီ တံတား မှာ Folder ရွေးပြီး အလိုလို ထုတ် ဖွင့်ထားလား စစ်ပါ။")
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        return f"Error: snapshot ဖတ်မရပါ ({type(e).__name__}: {e})"
+    if not isinstance(data, dict) or data.get("kind") != "nyi-bridge-snapshot":
+        return "Error: ဒီဖိုင်က Finance snapshot မဟုတ်ပါ။"
+    return data
+
+
+def _age_note(data: dict) -> str:
+    raw = data.get("exportedAt") or ""
+    try:
+        ts = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        age_h = (datetime.now(timezone.utc) - ts).total_seconds() / 3600
+    except Exception:
+        return f"(snapshot အချိန် မသိပါ: {raw})"
+    if age_h < 1:
+        return "(snapshot: လတ်တလော)"
+    if age_h <= STALE_AFTER_HOURS:
+        return f"(snapshot: {age_h:.0f} နာရီ အရင်က)"
+    return (f"⚠ snapshot က {age_h / 24:.1f} ရက် အရင်ကပါ — "
+            "Finance app ဖွင့်ပြီး အသစ် ထုတ်ဖို့ လိုနိုင်တယ်။")
+
+
+def _kyat(n) -> str:
+    try:
+        return f"{int(n):,} ကျပ်"
+    except Exception:
+        return f"{n} ကျပ်"
+
+
+def finance_balance() -> str:
+    """Owner's money right now: total across wallets, each wallet balance,
+    receivable (ရစရာ), payable (ပေးစရာ) and net worth (အသားတင် ပိုင်ဆိုင်မှု).
+
+    Use for "ငွေ ဘယ်လောက် ရှိလဲ", "လက်ကျန်", "KPay မှာ ဘယ်လောက်လဲ".
+    Read-only, from the Finance app snapshot.
+    """
+    data = _load()
+    if isinstance(data, str):
+        return data
+    t = data.get("totals") or {}
+    lines = [f"စုစုပေါင်း လက်ကျန်: {_kyat(t.get('walletsTotal', 0))}"]
+    for w in data.get("wallets") or []:
+        lines.append(f"- {w.get('name')}: {_kyat(w.get('balance', 0))}")
+    lines.append(f"ရစရာ: {_kyat(t.get('receivable', 0))} · "
+                 f"ပေးစရာ: {_kyat(t.get('payable', 0))}")
+    lines.append(f"အသားတင် ပိုင်ဆိုင်မှု: {_kyat(t.get('netWorth', 0))}")
+    lines.append(_age_note(data))
+    return "\n".join(lines)
+
+
+def finance_month(month: str = "") -> str:
+    """Income / expense / net for one month, with per-unit (ဆိုင်/ကား/ကိုယ်ပိုင်)
+    and top category breakdown. month = "YYYY-MM"; empty = current month
+    in the snapshot. Snapshot holds the last 3 months only.
+
+    Use for "ဒီလ ဘယ်လောက် သုံးထားလဲ", "ဆိုင် အမြတ် ဘယ်လောက်လဲ".
+    """
+    data = _load()
+    if isinstance(data, str):
+        return data
+    months = data.get("months") or []
+    if not months:
+        return "Error: snapshot မှာ လ အချက်အလက် မပါပါ။"
+    row = None
+    if month:
+        row = next((m for m in months if m.get("month") == month), None)
+        if row is None:
+            have = ", ".join(str(m.get("month")) for m in months)
+            return f"Error: {month} မပါပါ။ snapshot မှာ ရှိတာ: {have}"
+    else:
+        row = months[0]
+    lines = [f"{row.get('month')} — ဝင်ငွေ {_kyat(row.get('income', 0))} · "
+             f"ထွက်ငွေ {_kyat(row.get('expense', 0))} · "
+             f"ကျန် {_kyat(row.get('net', 0))}"]
+    unit_names = {"shop": "ဆိုင်", "car": "ကား", "personal": "ကိုယ်ပိုင်"}
+    for u in row.get("byUnit") or []:
+        name = unit_names.get(u.get("unit"), u.get("unit"))
+        lines.append(f"- {name}: ဝင် {_kyat(u.get('income', 0))} · "
+                     f"ထွက် {_kyat(u.get('expense', 0))} · "
+                     f"ကျန် {_kyat(u.get('net', 0))}")
+    cats = sorted(row.get("byCategory") or [],
+                  key=lambda c: -(c.get("total") or 0))[:5]
+    if cats:
+        lines.append("အများဆုံး အမျိုးအစားများ:")
+        for c in cats:
+            kind = "ဝင်" if c.get("kind") == "income" else "ထွက်"
+            lines.append(f"- {c.get('category')} ({kind}): {_kyat(c.get('total', 0))}")
+    lines.append(_age_note(data))
+    return "\n".join(lines)
+
+
+def finance_debts() -> str:
+    """Open debts: who owes the owner (ရစရာ) and who the owner owes
+    (ပေးစရာ), remaining amount and due date each.
+
+    Use for "အကြွေး ဘယ်လောက် ကျန်လဲ", "ဘယ်သူ့ကို ပေးစရာ ရှိလဲ".
+    """
+    data = _load()
+    if isinstance(data, str):
+        return data
+    debts = data.get("debts") or []
+    if not debts:
+        return "အကြွေး ကျန်တာ မရှိပါ။\n" + _age_note(data)
+    lines = []
+    for direction, title in (("owe_me", "ရစရာ"), ("i_owe", "ပေးစရာ")):
+        rows = [d for d in debts if d.get("direction") == direction]
+        if not rows:
+            continue
+        total = sum(d.get("remaining") or 0 for d in rows)
+        lines.append(f"{title} စုစုပေါင်း {_kyat(total)}:")
+        for d in rows:
+            due = f" · ပေးရမည့်ရက် {d['dueDate']}" if d.get("dueDate") else ""
+            lines.append(f"- {d.get('person')}: ကျန် {_kyat(d.get('remaining', 0))}"
+                         f" (မူလ {_kyat(d.get('principal', 0))}){due}")
+    lines.append(_age_note(data))
+    return "\n".join(lines)
+
+
+def finance_goals() -> str:
+    """Savings goals (စုငွေ ပန်းတိုင်): target, saved, remaining, percent.
+
+    Use for "ပန်းတိုင် ဘယ်လောက် ရောက်ပြီလဲ".
+    """
+    data = _load()
+    if isinstance(data, str):
+        return data
+    goals = data.get("goals") or []
+    if not goals:
+        return "စုငွေ ပန်းတိုင် မရှိသေးပါ။\n" + _age_note(data)
+    lines = []
+    for g in goals:
+        done = " ✓ ပြည့်ပြီ" if g.get("done") else ""
+        lines.append(f"- {g.get('name')}: {_kyat(g.get('saved', 0))} / "
+                     f"{_kyat(g.get('target', 0))} ({g.get('pct', 0)}%) · "
+                     f"ကျန် {_kyat(g.get('remaining', 0))}{done}")
+    lines.append(_age_note(data))
+    return "\n".join(lines)
+
+
+def finance_recent(limit: int = 10) -> str:
+    """Most recent transactions (newest first) from the snapshot.
+    limit is clamped to 1..50.
+
+    Use for "နောက်ဆုံး စာရင်းတွေ ပြပါ", "မနေ့က ဘာသုံးထားလဲ".
+    """
+    data = _load()
+    if isinstance(data, str):
+        return data
+    try:
+        limit = max(1, min(50, int(limit)))
+    except Exception:
+        limit = 10
+    txs = (data.get("recentTransactions") or [])[:limit]
+    if not txs:
+        return "စာရင်း မရှိသေးပါ။\n" + _age_note(data)
+    signs = {"income": "+", "expense": "-", "transfer": "⇄"}
+    lines = []
+    for t in txs:
+        sign = signs.get(t.get("type"), "?")
+        label = t.get("category") or t.get("type")
+        wallet = t.get("wallet") or ""
+        if t.get("type") == "transfer" and t.get("toWallet"):
+            wallet = f"{wallet}→{t['toWallet']}"
+        note = f" · {t['note']}" if t.get("note") else ""
+        lines.append(f"{t.get('date')} {sign}{_kyat(t.get('amount', 0))} "
+                     f"{label} ({wallet}){note}")
+    lines.append(_age_note(data))
+    return "\n".join(lines)
+
+
+ALL_TOOLS = (finance_balance, finance_month, finance_debts,
+             finance_goals, finance_recent)

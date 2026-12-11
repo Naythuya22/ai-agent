@@ -25,6 +25,7 @@ from routes import (
     video_api,
     routines_api,
     stt_api,
+    screen_api,
 )
 from core import auth
 
@@ -46,6 +47,7 @@ BLUEPRINTS = (
     video_api.bp,
     routines_api.bp,
     stt_api.bp,
+    screen_api.bp,
 )
 
 __all__ = ["BLUEPRINTS", "register"]

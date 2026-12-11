@@ -993,6 +993,35 @@ def normalize(messages: list) -> list:
     return out
 
 
+# ─────────────────── screen-image marker (R41) ───────────────────
+# tools/screen.py stages a screenshot in memory and appends
+# [[SCREEN_IMAGE:<id>]] to its text result. The marker is all the
+# transcript ever stores — base64 never enters it. At send time the
+# backend swaps a *trailing* tool result's marker for a synthetic
+# user message carrying the canonical image part (the same part
+# normalize() builds for an uploaded image, which every adapter
+# already renders), but only when a routed model can read images.
+_SCREEN_MARKER_RE = re.compile(r"\[\[SCREEN_IMAGE:([A-Za-z0-9_-]+)\]\]")
+
+
+def _trailing_screen_markers(messages: list) -> list:
+    """Marker ids in the trailing tool message(s), in order.
+
+    Only the tail counts: that is the tool result the model is about
+    to answer. A marker deeper in history was already consumed (or
+    expired) on its own turn — re-processing it would append an
+    expiry note to every later turn.
+    """
+    ids = []
+    for m in reversed(messages or []):
+        if not isinstance(m, dict) or m.get("role") != "tool":
+            break
+        content = m.get("content")
+        if isinstance(content, str):
+            ids = _SCREEN_MARKER_RE.findall(content) + ids
+    return ids
+
+
 # ─────────────────────── reasoning policy ───────────────────────
 
 # Providers whose thinking models refuse a turn unless the previous
@@ -1863,6 +1892,82 @@ class AgentBackend:
         return [p for p in self.route_providers()
                 if self.model_image_input(p)]
 
+    def _inject_screen_images(self, messages: list,
+                              only: list | None = None):
+        """Resolve a trailing screen marker for this send (R41).
+
+        Returns ``(messages, vision_providers_or_None)``. Vision
+        route available: markers are stripped from the tool text and
+        one synthetic user message per staged screenshot is appended
+        (canonical image part; popped once, memory only), and the
+        caller must restrict the walk to the returned providers so
+        the image never reaches a text-only model. No vision route:
+        markers are stripped, the staged bytes are discarded, and a
+        note tells the model it is text-only for this screenshot —
+        reason from the element list, never guess at pixels. The
+        caller's list (and so the transcript) is never mutated and
+        never gains base64.
+        """
+        ids = _trailing_screen_markers(messages)
+        if not ids:
+            return messages, None
+        try:
+            vision = self.cloud_vision_providers()
+        except Exception as e:
+            log.warning("screen vision check failed: %s", e)
+            vision = []
+        if only:
+            wanted = {str(p) for p in only}
+            vision = [p for p in vision if p in wanted]
+        try:
+            from tools.screen import pop_staged
+        except Exception as e:
+            log.warning("screen staging unavailable: %s", e)
+            pop_staged = lambda _id: None  # noqa: E731
+        out = []
+        for m in messages:
+            content = m.get("content") if isinstance(m, dict) else None
+            if (isinstance(m, dict) and m.get("role") == "tool"
+                    and isinstance(content, str)
+                    and _SCREEN_MARKER_RE.search(content)):
+                m = {**m, "content": _SCREEN_MARKER_RE.sub(
+                    "", content).rstrip()}
+            out.append(m)
+        if not vision:
+            for image_id in ids:
+                pop_staged(image_id)  # discard: never send, never keep
+            out.append({"role": "user", "content": (
+                "(A screenshot of the screen was captured, but the "
+                "current model is text-only and cannot read images. "
+                "Reason from the UI-element list above only; do not "
+                "guess anything that is not in that text.)")})
+            return out, None
+        import base64 as _b64
+        attached = 0
+        for image_id in ids:
+            staged = pop_staged(image_id)
+            if staged is None:
+                continue
+            mime, data = staged
+            out.append({"role": "user", "content": [
+                {"type": "text", "text": (
+                    "Screenshot of the phone screen, attached. Read "
+                    "it together with the UI-element list above. If "
+                    "a password, OTP, PIN, or banking detail is "
+                    "visible, stop and report that instead of "
+                    "reading it out.")},
+                {"type": "image", "mime": mime,
+                 "data": _b64.b64encode(data).decode("ascii")},
+            ]})
+            attached += 1
+        if not attached:
+            out.append({"role": "user", "content": (
+                "(The screen screenshot expired before it could be "
+                "attached. Reason from the UI-element list above "
+                "only; do not guess anything not in that text.)")})
+            return out, None
+        return out, vision
+
     def live_providers(self) -> list:
         """Providers the user HAS, in fallback order: enabled, with at
         least one key that is not dead. Cooldowns are ignored on
@@ -2016,6 +2121,10 @@ class AgentBackend:
         # {"content": ...}. Skipping this is what made Cloud Only answer
         # "providers exhausted" on a 422 `missing field content`.
         messages = normalize(messages)
+        # R41: a trailing screen_look marker becomes an attached
+        # screenshot only on a vision route (see _inject_screen_images).
+        messages, _screen_vision = self._inject_screen_images(
+            messages, only=only)
         # LiteRT hands back live Tool / _FunctionTool objects; the wire only
         # knows OpenAI-style dicts. Sending the object is what raised
         # `TypeError: Object of type _FunctionTool is not JSON serializable`
@@ -2043,6 +2152,14 @@ class AgentBackend:
             # Locked, and the one allowed provider cannot take a turn at
             # all (off / no keys / dead / cooling) — say which, and why.
             raise self._locked_exhausted(pin, self.pin_block_reason(pin))
+        if _screen_vision:
+            # The screenshot may only go to a model that can read it.
+            providers = [p for p in providers if p in _screen_vision]
+            if not providers:
+                exc = BackendExhausted(
+                    "no vision-capable provider in the route")
+                exc.failures = []
+                raise exc
         for provider in providers:
             prov_last: CloudError | None = None
             adapter = ADAPTERS[provider]()
@@ -2405,6 +2522,8 @@ class AgentBackend:
             return
         # mirrors step() L1433 — {"text": ...} → {"content": ...}
         messages = normalize(messages)
+        # R41: same screen-marker resolution as _step_once.
+        messages, _screen_vision = self._inject_screen_images(messages)
         # mirrors step() L1438 — LiteRT Tool objects → wire dicts
         tools = _tool_schemas(tools)
         last: CloudError | None = None
@@ -2412,6 +2531,10 @@ class AgentBackend:
 
         pin = self.locked_pin()
         providers = self.route_providers()
+        if _screen_vision:
+            providers = [p for p in providers if p in _screen_vision]
+            if not providers:
+                return  # empty stream -> caller falls back to local
         if pin is not None and not providers:
             # Locked (Release 9): the silent empty-stream contract would
             # hide the one thing the user asked to see — why the pinned
