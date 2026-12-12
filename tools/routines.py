@@ -127,8 +127,10 @@ def speak(text: str = "", prompt: str = "") -> str:
     is the routine alarm's job).
 
     Args:
-        text: Exact words to speak, only when the owner dictates
-            them verbatim. Leave empty to compose your own line.
+        text: Exact words to speak in FULL, however long —
+            chunked and spoken sequentially, never trimmed.
+            Put the WHOLE topic in ONE call, do not split it
+            across calls. Only when the owner dictates verbatim. Leave empty to compose your own line.
         prompt: What to talk about when composing (e.g. "မနက်စာ
             စားဖို့ သတိပေး"). Leave both empty for a natural
             voice-test line.
@@ -136,8 +138,10 @@ def speak(text: str = "", prompt: str = "") -> str:
     try:
         from core import speak as speak_core
         result = speak_core.speak(text=text or "", prompt=prompt or "")
-        return (f"Spoke aloud ({result['elapsed_s']}s): "
-                f"{result['text']}")
+        return (f"Spoke aloud in full: {result.get('chunks_spoken', 1)}"
+                f"/{result.get('chunks', 1)} chunks, "
+                f"{result.get('chars', len(result['text']))} chars "
+                f"({result['elapsed_s']}s): {result['text']}")
     except Exception as e:
         return f"Error: could not speak: {type(e).__name__}: {e}"
 

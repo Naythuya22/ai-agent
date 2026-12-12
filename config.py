@@ -15,7 +15,7 @@ from core.log import get_logger
 # this". Bumped once per release; surfaced in Settings → System (via
 # GET /api/settings/agent) so a tester can report exactly what they run.
 # (Data-file versions are separate: Config.DATA_VERSION et al.)
-VERSION = "1.46.0"
+VERSION = "1.47.0"
 
 # Team brief sync (R48): where ညီ pulls team-brief.md from. This is a
 # PLACEHOLDER default — auto-pull runs only when a URL is explicitly

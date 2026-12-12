@@ -29,7 +29,9 @@ from core.routines import COMPOSE_MAX_TOKENS, trim_spoken
 
 log = get_logger("speak")
 
-SPEAK_MAX_CHARS = 400
+SPEAK_MAX_CHARS = 400  # composed lines only; dictated text is chunked, never trimmed
+CHUNK_CHARS = 180        # safely under voice_tts MAX_TEXT_CHARS=600 and phoneme limit
+MAX_DICTATED_CHARS = 20000
 PLAYER = "termux-media-player"
 PLAYER_TIMEOUT_S = 120.0
 
@@ -95,7 +97,8 @@ def play_wav_bytes(wav: bytes, *, player: str | None = None,
         raise RuntimeError(
             f"{PLAYER} not found — install Termux:API "
             f"(pkg install termux-api) so ညီ can play its voice")
-    path = _config_dir() / "speak-last.wav"
+    import uuid
+    path = _config_dir() / f"speak-{uuid.uuid4().hex[:12]}.wav"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(wav)
     run = run_fn or subprocess.run
@@ -105,6 +108,16 @@ def play_wav_bytes(wav: bytes, *, player: str | None = None,
     if getattr(proc, "returncode", 1) != 0:
         err = (getattr(proc, "stderr", "") or "").strip()[:200]
         raise RuntimeError(f"{PLAYER} failed: {err or 'nonzero exit'}")
+    # termux-media-player play is async: wait the WAV duration so the
+    # next chunk never talks over / replaces this one (R50: parts
+    # were skipped when sequential speak calls overwrote one file).
+    try:
+        import io, wave as _wave
+        with _wave.open(io.BytesIO(wav)) as w:
+            dur = w.getnframes() / float(w.getframerate() or 24000)
+        time.sleep(min(dur + 0.3, PLAYER_TIMEOUT_S))
+    except Exception:
+        pass
     return path
 
 
@@ -116,8 +129,14 @@ def speak(text: str = "", prompt: str = "", *,
     {text, wav_bytes, at}. Raises on any failure — no substitute."""
     with _lock:
         started = time.monotonic()
-        line = trim_spoken(text or "", SPEAK_MAX_CHARS)
-        if not line:
+        dictated = " ".join((text or "").split())
+        if dictated:
+            if len(dictated) > MAX_DICTATED_CHARS:
+                raise ValueError(
+                    f"text too long to speak in full "
+                    f"({len(dictated)} > {MAX_DICTATED_CHARS} chars)")
+            line = dictated
+        else:
             if compose_fn is not None:
                 line = trim_spoken(compose_fn(prompt) or "",
                                    SPEAK_MAX_CHARS)
@@ -125,22 +144,38 @@ def speak(text: str = "", prompt: str = "", *,
                 line = compose_speak_line(prompt, now)
             if not line:
                 raise ValueError("composed line was empty")
-        if tts_fn is None:
-            from core import voice_tts
-            wav = voice_tts.synthesize_wav(line)
-        else:
-            wav = tts_fn(line)
-        if not wav:
-            raise ValueError("TTS produced no audio")
-        if play_fn is not None:
-            play_fn(wav)
-        else:
-            play_wav_bytes(wav)
+        from core.voice_tts import split_speech
+        chunks = split_speech(line, CHUNK_CHARS) or [line]
+        spoken = 0
+        total_wav = 0
+        for chunk in chunks:
+            if tts_fn is None:
+                from core import voice_tts
+                wav = voice_tts.synthesize_wav(chunk)
+            else:
+                wav = tts_fn(chunk)
+            if not wav:
+                raise RuntimeError(
+                    f"TTS produced no audio at chunk "
+                    f"{spoken + 1}/{len(chunks)} — spoken {spoken} "
+                    f"of {len(chunks)} chunks")
+            if play_fn is not None:
+                play_fn(wav)
+            else:
+                play_wav_bytes(wav)
+            spoken += 1
+            total_wav += len(wav)
+        if spoken != len(chunks):
+            raise RuntimeError(
+                f"spoken {spoken} of {len(chunks)} chunks")
         result = {
             "text": line,
-            "wav_bytes": len(wav),
+            "wav_bytes": total_wav,
+            "chunks": len(chunks),
+            "chunks_spoken": spoken,
+            "chars": len(line),
             "at": (now or datetime.now()).isoformat(timespec="seconds"),
             "elapsed_s": round(time.monotonic() - started, 2),
         }
-        log.info("spoke: %s", line)
+        log.info("spoke %d/%d chunks: %s", spoken, len(chunks), line)
         return result
