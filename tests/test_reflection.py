@@ -25,6 +25,13 @@ _mem_mod.MEMORY_DIR = Path(_TMP) / ".ai-agent"
 _mem_mod.MEMORY_FILE = _mem_mod.MEMORY_DIR / "memory.json"
 _mem_mod.MEMORY_DIR.mkdir(parents=True, exist_ok=True)
 
+# R44: reflect saves through the gate now — redirect its store.
+from core import memorygate as _gate  # noqa: E402
+_gate.MEMORY_DIR = Path(_TMP) / ".ai-agent" / "memory"
+_gate.ENTRIES_PATH = _gate.MEMORY_DIR / "entries.json"
+_gate.EVIDENCE_PATH = Path(_TMP) / ".ai-agent" / "memory-evidence.jsonl"
+_gate.AUDIT_PATH = Path(_TMP) / ".ai-agent" / "memory-audit.jsonl"
+
 from tools import memory as _tool_mem  # noqa: E402,F401
 
 import config as cfg  # noqa: E402
@@ -42,7 +49,14 @@ class _ReflectBase(unittest.TestCase):
         cfg.AGENT_REFLECT_ENABLED = self._saved
 
     def _store_bytes(self):
-        p = _mem_mod.MEMORY_FILE
+        # R44: reflect lessons go through the gate (quarantine) —
+        # the store that changes is the gated entries file.
+        _gate.MEMORY_DIR = Path(_TMP) / ".ai-agent" / "memory"
+        _gate.ENTRIES_PATH = _gate.MEMORY_DIR / "entries.json"
+        _gate.EVIDENCE_PATH = (Path(_TMP) / ".ai-agent"
+                               / "memory-evidence.jsonl")
+        _gate.AUDIT_PATH = Path(_TMP) / ".ai-agent" / "memory-audit.jsonl"
+        p = _gate.ENTRIES_PATH
         return p.read_bytes() if p.exists() else None
 
     def _call_reflect(self, m):

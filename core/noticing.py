@@ -145,6 +145,25 @@ def set_feedback(mark: str) -> dict | None:
         return dict(data["entries"][-1])
 
 
+def forget_match(match: str) -> list:
+    """Remove noticing entries containing ``match`` (R44 — forget
+    spans all three memory stores). Returns removed descriptions."""
+    m = (match or "").strip().lower()
+    if not m:
+        return []
+    with _lock:
+        data = _load()
+        removed = [f"noticing: {e.get('date', '?')} {e.get('text', '')}"
+                   for e in data["entries"]
+                   if m in str(e.get("text", "")).lower()]
+        if removed:
+            data["entries"] = [
+                e for e in data["entries"]
+                if m not in str(e.get("text", "")).lower()]
+            _save(data)
+        return removed
+
+
 def extract_noticing(spoken: str) -> str:
     """The noticing paragraph from a composed wake line, or ''."""
     idx = (spoken or "").find(MARKER)

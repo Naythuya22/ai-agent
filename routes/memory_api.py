@@ -30,7 +30,19 @@ def api_memory_forget():
     keyword = (json_body().get("keyword") or "").strip()
     if not keyword:
         return jsonify({"error": "keyword required"}), 400
+    # R44: owner forget spans all three stores (identity preserved
+    # unless explicitly requested through the tool).
     removed = get_memory().forget(keyword)
+    try:
+        from core import memorygate
+        removed += len(memorygate.forget_match(keyword))
+    except Exception:
+        pass
+    try:
+        from core import noticing
+        removed += len(noticing.forget_match(keyword))
+    except Exception:
+        pass
     return jsonify({"ok": True, "removed": removed})
 
 

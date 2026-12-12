@@ -171,8 +171,12 @@ def record_evidence(kind: str, text: str) -> None:
         return
     try:
         _ensure_dirs()
+        # R44: redact credential-shaped runs from BOTH kinds before
+        # storing — owner messages were previously kept verbatim, so
+        # a pasted token landed in the evidence log in clear text.
+        from core.safety import redact_secrets
         rec = {"ts": _now(), "kind": kind,
-               "text": str(text)[:_EVIDENCE_TEXT_CAP]}
+               "text": redact_secrets(str(text))[:_EVIDENCE_TEXT_CAP]}
         with EVIDENCE_PATH.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
         _prune_evidence()
@@ -240,6 +244,17 @@ def propose(key: str, text: str, source_kind: str,
     if source_kind not in ("owner", "tool", "inference"):
         raise MemoryGateError(
             "source_kind must be owner, tool or inference")
+    # R44 secret scan: a credential must never become a memory entry,
+    # whatever the tier. Evidence quotes are redacted, not refused —
+    # the quote check then simply will not match a secret.
+    from memory import contains_secret
+    if contains_secret(text):
+        raise MemoryGateError(
+            "text contains a credential-shaped secret — refused; "
+            "secrets never enter memory")
+    if evidence:
+        from core.safety import redact_secrets
+        evidence = redact_secrets(evidence)
 
     entries = _expire(_load_entries())
 
@@ -296,6 +311,10 @@ def add_owner(key: str, text: str) -> dict:
     text = (text or "").strip()
     if not text or len(text) > _TEXT_MAX:
         raise MemoryGateError(f"text must be 1..{_TEXT_MAX} chars")
+    from memory import contains_secret
+    if contains_secret(text):
+        raise MemoryGateError(
+            "text contains a credential-shaped secret — refused")
     entries = _expire(_load_entries())
     for e in entries:
         if e.get("key") == key and e.get("status") in (
@@ -325,6 +344,41 @@ def kill(entry_id: str) -> dict:
                    tier=e.get("tier", ""))
             return e
     raise MemoryGateError(f"no live entry with id {entry_id}")
+
+
+def forget_match(match: str) -> list:
+    """Remove every gated entry whose key/text contains ``match``
+    (case-insensitive), any status — a forgotten fact must not
+    survive as history (R44 unification). Also scrubs matching
+    evidence-log lines. Returns descriptions of what was removed.
+    Audit records the count only, never the forgotten text."""
+    m = (match or "").strip().lower()
+    if not m:
+        return []
+    entries = _load_entries()
+    removed, kept = [], []
+    for e in entries:
+        hay = (str(e.get("key", "")) + " " +
+               str(e.get("text", ""))).lower()
+        if m in hay:
+            removed.append(f"gated: [{e.get('key', '?')}] "
+                           f"{e.get('text', '')}")
+        else:
+            kept.append(e)
+    if removed:
+        _save_entries(kept)
+        _audit("forgotten", "-", count=len(removed))
+    # scrub evidence lines carrying the forgotten text
+    try:
+        lines = EVIDENCE_PATH.read_text(encoding="utf-8").splitlines()
+        clean = [ln for ln in lines if m not in ln.lower()]
+        if len(clean) != len(lines):
+            EVIDENCE_PATH.write_text(
+                "\n".join(clean) + ("\n" if clean else ""),
+                encoding="utf-8")
+    except OSError:
+        pass
+    return removed
 
 
 def list_entries() -> list:

@@ -471,7 +471,9 @@
       "name": "memory_write",
       "args": {
        "fact": "User prefers green tea over coffee",
-       "category": "fact"
+       "category": "fact",
+       "source_kind": "owner",
+       "evidence": "User prefers green tea over coffee"
       }
      }
     },
@@ -504,7 +506,9 @@
       "name": "memory_write",
       "args": {
        "fact": "User drives a blue bicycle",
-       "category": "fact"
+       "category": "fact",
+       "source_kind": "owner",
+       "evidence": "User drives a blue bicycle"
       }
      }
     },
@@ -820,7 +824,9 @@
       "name": "memory_write",
       "args": {
        "fact": "User drives a blue bicycle",
-       "category": "fact"
+       "category": "fact",
+       "source_kind": "owner",
+       "evidence": "User drives a blue bicycle"
       }
      }
     },

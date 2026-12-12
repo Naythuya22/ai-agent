@@ -91,6 +91,21 @@ class RecallInjectionCase(unittest.TestCase):
         mem_mod.MEMORY_FILE = self.tmp / "memory.json"
         self.addCleanup(setattr, mem_mod, "MEMORY_FILE", self._saved_file)
         mem_mod.MEMORY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        # R44: gate store into the same temp tree
+        from core import memorygate
+        self._gate_saved = {n: getattr(memorygate, n) for n in
+                            ("MEMORY_DIR", "ENTRIES_PATH",
+                             "EVIDENCE_PATH", "AUDIT_PATH")}
+        memorygate.MEMORY_DIR = self.tmp / "memory"
+        memorygate.ENTRIES_PATH = memorygate.MEMORY_DIR / "entries.json"
+        memorygate.EVIDENCE_PATH = self.tmp / "memory-evidence.jsonl"
+        memorygate.AUDIT_PATH = self.tmp / "memory-audit.jsonl"
+        self.addCleanup(self._restore_gate)
+
+    def _restore_gate(self):
+        from core import memorygate
+        for n, v in self._gate_saved.items():
+            setattr(memorygate, n, v)
 
     def test_tool_write_reaches_new_turn_injection(self):
         from modes.agent import AgentMode
@@ -106,12 +121,23 @@ class RecallInjectionCase(unittest.TestCase):
         before = mode._with_memory("SYS")
         self.assertNotIn(FACT, before)
 
-        out = mem_tool.memory_write(FACT)    # the tool path, fresh load
-        self.assertNotIn("Error", out)
-
-        after = mode._with_memory("SYS")     # a NEW session's first turn
-        self.assertIn(FACT, after)
-        self.assertIn(FACT, routes_side.show())
+        # R44: the tool path goes through the gate. An inference
+        # (no evidence) quarantines and must NOT ride into the
+        # legacy memory hint as established fact.
+        out = mem_tool.memory_write(FACT)
+        self.assertIn("UNVERIFIED", out)
+        after = mode._with_memory("SYS")
+        self.assertNotIn(FACT, after)
+        # Owner-stated with verbatim evidence => active gated entry,
+        # visible in the gate's prompt block for a new turn.
+        from core import memorygate
+        memorygate.record_evidence("owner", FACT)
+        out2 = mem_tool.memory_write(
+            "Owner likes coffee at 7am", "fact",
+            source_kind="owner", evidence=FACT)
+        self.assertIn("Wrote fact:", out2)
+        self.assertIn("Owner likes coffee at 7am",
+                      memorygate.agent_memory_block())
 
 
 class ExtractionDisciplineCase(unittest.TestCase):

@@ -21,15 +21,35 @@ from pathlib import Path as _Path  # noqa: E402
 _mem_mod.MEMORY_DIR = _Path(_TMP) / ".ai-agent"
 _mem_mod.MEMORY_FILE = _mem_mod.MEMORY_DIR / "memory.json"
 
+
+# R44: memory_write facts go through the gate — redirect its store
+# (and the noticing log) into the same temp HOME.
+from core import memorygate as _gate  # noqa: E402
+_gate.MEMORY_DIR = _Path(_TMP) / ".ai-agent" / "memory"
+_gate.ENTRIES_PATH = _gate.MEMORY_DIR / "entries.json"
+_gate.EVIDENCE_PATH = _Path(_TMP) / ".ai-agent" / "memory-evidence.jsonl"
+_gate.AUDIT_PATH = _Path(_TMP) / ".ai-agent" / "memory-audit.jsonl"
+os.environ["NOTICING_LOG_PATH"] = str(
+    _Path(_TMP) / ".ai-agent" / "noticing-log.json")
+
 from tools import memory as M  # noqa: E402
 
 
 class _MemBase(unittest.TestCase):
     def setUp(self):
+        _gate.MEMORY_DIR = _Path(_TMP) / ".ai-agent" / "memory"
+        _gate.ENTRIES_PATH = _gate.MEMORY_DIR / "entries.json"
+        _gate.EVIDENCE_PATH = (_Path(_TMP) / ".ai-agent"
+                               / "memory-evidence.jsonl")
+        _gate.AUDIT_PATH = _Path(_TMP) / ".ai-agent" / "memory-audit.jsonl"
         p = _mem_mod.MEMORY_FILE
         p.parent.mkdir(parents=True, exist_ok=True)
         if p.exists():
             p.unlink()
+        for gp in (_gate.ENTRIES_PATH, _gate.EVIDENCE_PATH,
+                   _gate.AUDIT_PATH):
+            if gp.exists():
+                gp.unlink()
         self.mem = _mem_mod.Memory()
         self.mem.save()
 
@@ -48,11 +68,14 @@ class MemoryToolTests(_MemBase):
         self.assertIn("facts: 0", r)
 
     def test_write_fact_and_read_back(self):
+        # R44: no evidence => inference => quarantine, labelled
+        # unverified on read-back (never silently active).
         w = M.memory_write("user prefers Burmese", "fact")
         self.assertIsInstance(w, str)
-        self.assertTrue(w.startswith("Wrote fact:"))
+        self.assertTrue(w.startswith("Stored UNVERIFIED fact"))
         r = M.memory_read()
         self.assertIn("user prefers Burmese", r)
+        self.assertIn("(unverified)", r)
 
     def test_write_topic_and_read_back(self):
         w = M.memory_write("debugging streaming", "topic")
@@ -210,7 +233,10 @@ class BM25SearchTests(_MemBase):
     """memory_search: exact substring first, BM25 n-gram fuzzy second."""
 
     def test_exact_substring_still_works(self):
-        M.memory_write("Termux port is 8080", "fact")
+        _gate.record_evidence("owner", "Termux port is 8080 please")
+        M.memory_write("Termux port is 8080", "fact",
+                       source_kind="owner",
+                       evidence="Termux port is 8080")
         s = M.memory_search("8080")
         self.assertIn("Termux port is 8080", s)
 
@@ -224,7 +250,10 @@ class BM25SearchTests(_MemBase):
     def test_burmese_fuzzy_overlap(self):
         # substring "ဘဏ္ဍာရေး" is NOT in the fact, but n-gram
         # 2-4 overlap (ငွေကြေး-style shared sequences) must hit.
-        M.memory_write("ကိုကြီးက ငွေကြေးစာအုပ် ဖတ်တယ်", "fact")
+        _gate.record_evidence("owner", "ကိုကြီးက ငွေကြေးစာအုပ် ဖတ်တယ်")
+        M.memory_write("ကိုကြီးက ငွေကြေးစာအုပ် ဖတ်တယ်", "fact",
+                       source_kind="owner",
+                       evidence="ငွေကြေးစာအုပ် ဖတ်တယ်")
         M.memory_write("သိပ္ပံနည်းပညာ သတင်း", "topic")
         s = M.memory_search("ငွေကြေးစာအုပ်")
         self.assertIn("ငွေကြေးစာအုပ်", s)  # exact hit
@@ -233,11 +262,18 @@ class BM25SearchTests(_MemBase):
         self.assertNotIn("သိပ္ပံနည်းပညာ", s2)
 
     def test_latin_fuzzy_word_overlap(self):
-        M.memory_write("ai-agent runs on Termux", "fact")
+        _gate.record_evidence("owner", "ai-agent runs on Termux now")
+        M.memory_write("ai-agent runs on Termux", "fact",
+                       source_kind="owner",
+                       evidence="ai-agent runs on Termux")
         # "Termux" exact substring — pass
         self.assertIn("Termux", M.memory_search("termux"))
         # shared word overlap without full substring of the fact
-        M.memory_write("Python backend serves port 8080", "fact")
+        _gate.record_evidence(
+            "owner", "Python backend serves port 8080 today")
+        M.memory_write("Python backend serves port 8080", "fact",
+                       source_kind="owner",
+                       evidence="Python backend serves port 8080")
         s = M.memory_search("backend")
         self.assertIn("backend", s.lower())
 

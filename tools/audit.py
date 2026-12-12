@@ -19,8 +19,13 @@ _LOG_TAIL_BYTES = 4096
 # but the hand-kept entry survived and made the agent deny having the
 # very tool its skill gate runs. It is probed now, not declared.
 # self_audit / capability_list report this list, so they are NOT gaps.
+# R44: vector_memory left this list — memory_search has BM25
+# (core/tfidf.py, Burmese n-gram) since long before; claiming the
+# gap made the agent deny a search it demonstrably had. True vector
+# embeddings are still absent, but that is an implementation detail,
+# not a missing capability: semantic-ish recall exists and is
+# reported as memory_search below.
 _DECLARED_GAPS = (
-    "vector_memory",
     "cost_tracking_cumulative",  # rate exists, cumulative missing
     "self_modification",
     "audio_input",               # local + cloud no
@@ -254,8 +259,15 @@ def _context_window() -> str:
 
 
 def _memory_stats() -> dict:
-    """Counts from ~/.ai-agent/memory.json; '?' per field if unreadable."""
-    out = {"facts": "?", "topics": "?", "identity": "?"}
+    """Counts from memory.json PLUS the gated store (R44).
+
+    Read-only file parses only — importing memorygate and calling
+    list_entries() would expire/save entries, and an audit must not
+    mutate. '?' per field if unreadable; gated counts default 0
+    when the store file simply does not exist yet.
+    """
+    out = {"facts": "?", "topics": "?", "identity": "?",
+           "gated_active": "?", "gated_quarantine": "?"}
     try:
         data = json.loads(_MEMORY_FILE.read_text(encoding="utf-8"))
         for src, dst in (("facts", "facts"), ("recent_topics", "topics"),
@@ -263,6 +275,23 @@ def _memory_stats() -> dict:
             v = data.get(src) if isinstance(data, dict) else None
             if isinstance(v, (list, tuple, dict)):
                 out[dst] = len(v)
+    except Exception:
+        pass
+    gated_file = _HOME / ".ai-agent" / "memory" / "entries.json"
+    try:
+        if not gated_file.exists():
+            out["gated_active"] = 0
+            out["gated_quarantine"] = 0
+        else:
+            entries = json.loads(gated_file.read_text(encoding="utf-8"))
+            if isinstance(entries, list):
+                out["gated_active"] = sum(
+                    1 for e in entries
+                    if isinstance(e, dict) and e.get("status") == "active")
+                out["gated_quarantine"] = sum(
+                    1 for e in entries
+                    if isinstance(e, dict)
+                    and e.get("status") == "quarantine")
     except Exception:
         pass
     return out
@@ -332,9 +361,9 @@ def self_audit() -> str:
     Reports: tools (count + names), modes, providers, context window
     (the configured cloud model resolved through the registry, with
     the source of its number, plus the local engine's window as a
-    separate labelled fact), memory stats, recent log warnings/errors,
-    the derived eval-harness status, and the declared gaps
-    (vector_memory, cost_tracking_cumulative, self_modification,
+    separate labelled fact), memory stats (legacy + gated stores),
+    recent log warnings/errors, the derived eval-harness status, and
+    the declared gaps (cost_tracking_cumulative, self_modification,
     audio_input — plus eval_harness only if its probe finds the
     harness absent). Missing sources become '?'.
     """
@@ -355,7 +384,9 @@ def self_audit() -> str:
          if s["providers"] else "providers: ?"),
         "context: ?" if ctx == "?" else f"context: {ctx}",
         f"memory: facts={mem['facts']}, topics={mem['topics']}, "
-        f"identity={mem['identity']}",
+        f"identity={mem['identity']}, "
+        f"gated_active={mem['gated_active']}, "
+        f"gated_quarantine={mem['gated_quarantine']}",
         f"log: {s['log']}",
         ev_line,
         f"gaps: {', '.join(s['gaps'])}",
@@ -400,8 +431,16 @@ def capability_list() -> str:
     known = "?" not in (str(mem["facts"]), str(mem["topics"]),
                         str(mem["identity"]))
     lines.append(f"memory: yes — facts={mem['facts']}, "
-                 f"topics={mem['topics']}, identity={mem['identity']}"
+                 f"topics={mem['topics']}, identity={mem['identity']}, "
+                 f"gated_active={mem['gated_active']}, "
+                 f"gated_quarantine={mem['gated_quarantine']}"
                  if known else "memory: no — ~/.ai-agent/memory.json unreadable")
+    # R44: recall exists (BM25, core/tfidf.py) — probe the file so
+    # the claim is derived from the tree, not declared.
+    if (_ROOT_DIR / "core" / "tfidf.py").is_file():
+        lines.append("memory_search: yes — BM25 keyword/fuzzy recall "
+                     "(core/tfidf.py, Burmese n-gram); no vector "
+                     "embeddings")
     lines.append(f"log: yes — {s['log']}" if s["log"] != "?" else
                  "log: no — ~/.ai-agent/logs/agent.log unreadable")
     # The eval harness is reported from its probe, distinctly from the

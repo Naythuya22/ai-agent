@@ -164,6 +164,16 @@ class App:
             print(f"{C_RED}Usage:{C_RESET} /forget <keyword>")
             return
         n = self.memory.forget(kw)
+        try:  # R44: forget spans gated + noticing stores too
+            from core import memorygate as _mg
+            n += len(_mg.forget_match(kw))
+        except Exception:
+            pass
+        try:
+            from core import noticing as _nt
+            n += len(_nt.forget_match(kw))
+        except Exception:
+            pass
         if n == 0:
             print(f"{C_DIM}No items matched '{kw}'.{C_RESET}")
         else:

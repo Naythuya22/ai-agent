@@ -15,6 +15,64 @@ MEMORY_FILE = MEMORY_DIR / "memory.json"
 
 MAX_FACT_CHARS = 500
 MAX_CONTEXT_CHARS = 1500
+# R44 caps (audit 2026-12-12): bounded growth with importance/recency
+# eviction. Identity and profile (preferences) are never evicted —
+# they live outside these lists and keep their own caps.
+MAX_FACTS = 200
+MAX_TOPICS = 50
+MAX_PROJECTS = 30
+PROTECTED_IMPORTANCE = 5
+
+
+def contains_secret(text: str) -> bool:
+    """True when text carries a credential-shaped run (R44).
+
+    Reuses core.safety.redact_secrets' narrow shapes (sk-…, AIza…,
+    ghp_…, Bearer …, NAME=value assignments). Detection = redaction
+    would change the text. Fail-open on import trouble is NOT ok
+    here — a broken scanner must not silently admit secrets — so
+    any error counts as secret-bearing and the write is refused.
+    """
+    try:
+        from core.safety import redact_secrets
+        return redact_secrets(str(text or "")) != str(text or "")
+    except Exception:
+        return True
+
+
+def _evict(items: list, cap: int, ts_of) -> list:
+    """Trim ``items`` to ``cap`` keeping protected + important + recent.
+
+    Protected: importance >= PROTECTED_IMPORTANCE, or source in
+    ("owner", "preference"). Protected entries are never evicted,
+    even if they alone exceed the cap. Others rank by
+    (importance, timestamp); the lowest-ranked go first.
+    """
+    if len(items) <= cap:
+        return items
+    def protected(it):
+        if not isinstance(it, dict):
+            return False
+        try:
+            if int(it.get("importance") or 0) >= PROTECTED_IMPORTANCE:
+                return True
+        except (TypeError, ValueError):
+            pass
+        return str(it.get("source") or "") in ("owner", "preference")
+    keep_idx = {i for i, it in enumerate(items) if protected(it)}
+    rest = [i for i in range(len(items)) if i not in keep_idx]
+    def rank(i):
+        it = items[i]
+        imp = 0
+        if isinstance(it, dict):
+            try:
+                imp = int(it.get("importance") or 0)
+            except (TypeError, ValueError):
+                imp = 0
+        return (imp, ts_of(it))
+    rest.sort(key=rank, reverse=True)
+    keep_idx.update(rest[:max(0, cap - len(keep_idx))])
+    return [it for i, it in enumerate(items) if i in keep_idx]
 
 # ── Write-time validation ──────────────────────────────────────────────
 #
@@ -265,6 +323,9 @@ class Memory:
         if _is_fragment_fact(text):
             log.debug("fact rejected (fragment): %s", text[:60])
             return False, "fragment"
+        if contains_secret(text):
+            log.debug("fact rejected (secret): %s", text[:20])
+            return False, "secret"
         norm = _normalize_for_dup(text)
         for f in self.data["facts"]:
             if f.get("text") == text:
@@ -278,6 +339,47 @@ class Memory:
             "source": source,
             "ts": datetime.now().isoformat(timespec="seconds"),
         })
+        self.data["facts"] = _evict(
+            self.data["facts"], MAX_FACTS,
+            lambda f: str(f.get("ts", "")) if isinstance(f, dict) else "")
+        self.save()
+        return True, ""
+
+    def add_topic(self, text: str) -> tuple[bool, str]:
+        """Append one recent topic, capped (R44). (ok, reason)."""
+        self.refresh()
+        text = (text or "").strip()
+        if not text:
+            return False, "empty"
+        if contains_secret(text):
+            return False, "secret"
+        topics = self.data.setdefault("recent_topics", [])
+        topics.append({"text": text,
+                       "ts": datetime.now().isoformat(timespec="seconds")})
+        self.data["recent_topics"] = _evict(
+            topics, MAX_TOPICS,
+            lambda t: str(t.get("ts", "")) if isinstance(t, dict) else "")
+        self.save()
+        return True, ""
+
+    def add_project(self, path: str, note: str = "") -> tuple[bool, str]:
+        """Append one active project, capped (R44). (ok, reason).
+
+        Projects carry no timestamp in the legacy format, so eviction
+        is insertion-order (oldest first) among unprotected entries.
+        """
+        self.refresh()
+        path = (path or "").strip()
+        if not path:
+            return False, "empty"
+        if contains_secret(path) or contains_secret(note or ""):
+            return False, "secret"
+        projects = self.data.setdefault("active_projects", [])
+        projects.append({"path": path, "note": note or "",
+                         "ts": datetime.now().isoformat(timespec="seconds")})
+        self.data["active_projects"] = _evict(
+            projects, MAX_PROJECTS,
+            lambda p: str(p.get("ts", "")) if isinstance(p, dict) else "")
         self.save()
         return True, ""
 
@@ -291,6 +393,9 @@ class Memory:
             log.debug("identity rejected (negative self): %s=%s",
                       key, value[:60])
             return
+        if contains_secret(value):
+            log.debug("identity rejected (secret): %s", key)
+            return
         existing = self.data.setdefault("identity", {})
         norm = _normalize_for_dup(value)
         for k, v in existing.items():
@@ -303,7 +408,15 @@ class Memory:
         existing[key] = value
         self.save()
 
-    def forget(self, keyword: str) -> int:
+    def forget(self, keyword: str, include_identity: bool = False) -> int:
+        """Remove matching facts/topics/projects (R44).
+
+        Identity entries are deleted ONLY when ``include_identity``
+        is explicitly True (an explicit owner request) — the default
+        keeps the agent's rules stable, matching the tool docstring
+        (the old code deleted identity while the docstring promised
+        it never would).
+        """
         self.refresh()
         keyword = keyword.strip().lower()
         if not keyword:
@@ -318,11 +431,12 @@ class Memory:
                 kept.append(f)
         self.data["facts"] = kept
 
-        for k in list(self.data["identity"].keys()):
-            v = str(self.data["identity"][k]).lower()
-            if keyword in k.lower() or keyword in v:
-                del self.data["identity"][k]
-                n += 1
+        if include_identity:
+            for k in list(self.data["identity"].keys()):
+                v = str(self.data["identity"][k]).lower()
+                if keyword in k.lower() or keyword in v:
+                    del self.data["identity"][k]
+                    n += 1
 
         kept_topics = []
         for t in self.data["recent_topics"]:
@@ -377,6 +491,9 @@ class Memory:
             log.debug("profile rejected (negative self): %s=%s",
                       key, value[:60])
             return False, "negative self"
+        if contains_secret(value):
+            log.debug("profile rejected (secret): %s", key)
+            return False, "secret"
         self.data.setdefault("profile", {})[key] = value
         self.save()
         return True, ""
