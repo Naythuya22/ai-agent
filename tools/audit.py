@@ -46,6 +46,7 @@ _BASELINE_TOOLS = (
     "finance_delete", "finance_add",
     "screen_look",
     "stt_dict_add", "stt_dict_list", "stt_dict_remove",
+    "proactive_toggle", "proactive_feedback",
 )
 
 try:

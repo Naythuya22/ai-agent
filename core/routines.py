@@ -381,11 +381,19 @@ _COMPOSE_SYSTEM = (
 def compose_prompt(kind: str, now: datetime) -> str:
     """The user turn handed to the cloud seat for one firing."""
     weekday = now.strftime("%A")
-    return (
+    prompt = (
         f"Routine moment: {kind} ({LABELS[kind]}). "
         f"Local time now: {now:%Y-%m-%d %H:%M} ({weekday}), Asia/Yangon. "
         f"Compose the spoken Burmese line for this moment."
     )
+    if kind == "wake":
+        # R43 proactive noticing piggybacks this compose call.
+        try:
+            from core import noticing
+            prompt += noticing.prompt_block(now)
+        except Exception:
+            log.exception("noticing prompt block failed; wake line only")
+    return prompt
 
 
 def trim_spoken(text: str, max_chars: int = COMPOSE_MAX_CHARS) -> str:
@@ -433,8 +441,18 @@ def compose_line(kind: str, now: datetime | None = None,
         if time.monotonic() > deadline:
             raise TimeoutError(
                 f"compose exceeded {COMPOSE_TIMEOUT_S:.0f}s bound")
-        text = trim_spoken(getattr(step, "text", "") or "")
+        # Wake line may carry one noticing paragraph (R43).
+        limit = 700 if kind == "wake" else COMPOSE_MAX_CHARS
+        text = trim_spoken(getattr(step, "text", "") or "", limit)
         if text:
+            if kind == "wake":
+                try:
+                    from core import noticing
+                    note = noticing.extract_noticing(text)
+                    if note:
+                        noticing.record(now.date(), note)
+                except Exception:
+                    log.exception("noticing record failed")
             return text
         last_step = step
     raise ValueError(
