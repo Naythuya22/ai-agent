@@ -47,6 +47,7 @@ TOOL_TIERS = {
     "finance_debts": READ, "finance_goals": READ,
     "finance_recent": READ, "finance_delete_last": READ,
     "stt_dict_list": READ, "habit_list": READ,
+    "team_brief_status": READ,
     # reversible writes / side effects that must not parallelize
     "write_file": WRITE, "run_command": WRITE, "run_python": WRITE,
     "set_alarm": WRITE, "set_timer": WRITE, "open_url": WRITE,
@@ -58,6 +59,7 @@ TOOL_TIERS = {
     "stt_dict_add": WRITE, "stt_dict_remove": WRITE,
     "proactive_toggle": WRITE, "proactive_feedback": WRITE,
     "habit_observe": WRITE, "habit_confirm": WRITE,
+    "team_brief_sync": WRITE,
     # delete / costly / public / live-tree mutation
     "memory_forget": DANGER, "delegate_code": DANGER,
     "delegate_apply": DANGER, "delegate_discard": DANGER,

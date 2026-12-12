@@ -47,7 +47,7 @@ class Tiers(unittest.TestCase):
         from tools.audit import _BASELINE_TOOLS
         for n in _BASELINE_TOOLS:
             self.assertIn(n, judgment.TOOL_TIERS, n)
-        self.assertEqual(len(_BASELINE_TOOLS), 49)
+        self.assertEqual(len(_BASELINE_TOOLS), 51)
 
 
 class ConfirmToken(unittest.TestCase):

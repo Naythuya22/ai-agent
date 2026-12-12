@@ -21,10 +21,10 @@ VIDEO_TOOLS = ("prepare_video", "video_status", "import_video")
 
 
 class VideoRemoved(unittest.TestCase):
-    def test_tools_gone_and_count_49(self):
+    def test_tools_gone_and_count_51(self):
         from tools import ALL_TOOLS
         names = [t.__name__ for t in ALL_TOOLS]
-        self.assertEqual(len(names), 49)
+        self.assertEqual(len(names), 51)
         for name in VIDEO_TOOLS:
             self.assertNotIn(name, names)
 
@@ -40,7 +40,7 @@ class VideoRemoved(unittest.TestCase):
         for name in VIDEO_TOOLS:
             self.assertNotIn(name, judgment.TOOL_TIERS)
             self.assertNotIn(name, _BASELINE_TOOLS)
-        self.assertEqual(len(_BASELINE_TOOLS), 49)
+        self.assertEqual(len(_BASELINE_TOOLS), 51)
 
     def test_no_settings_or_pwa_wiring(self):
         from core.key_manager import KeyManager

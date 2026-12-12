@@ -131,7 +131,7 @@ class Habits(unittest.TestCase):
         for n in ("habit_observe", "habit_list", "habit_confirm",
                   "habit_delete"):
             self.assertIn(n, names)
-        self.assertEqual(len(ALL_TOOLS), 49)
+        self.assertEqual(len(ALL_TOOLS), 51)
         from tools.habit_tools import habit_list, habit_delete
         self.assertIn(PATTERN, habit_list())
         # R46: habit_delete asks first (machine confirm)

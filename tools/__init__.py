@@ -38,6 +38,7 @@ from tools.screen import ALL_TOOLS as SCREEN_TOOLS
 from tools.stt_dict_tools import ALL_TOOLS as STT_DICT_TOOLS
 from tools.noticing_tools import ALL_TOOLS as NOTICING_TOOLS
 from tools.habit_tools import ALL_TOOLS as HABIT_TOOLS
+from tools.team_brief_tools import ALL_TOOLS as TEAM_BRIEF_TOOLS
 
 ALL_TOOLS = (
     list(FILE_TOOLS)
@@ -58,6 +59,7 @@ ALL_TOOLS = (
     + list(STT_DICT_TOOLS)
     + list(NOTICING_TOOLS)
     + list(HABIT_TOOLS)
+    + list(TEAM_BRIEF_TOOLS)
 )
 
 __all__ = [

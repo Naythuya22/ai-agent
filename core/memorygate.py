@@ -333,6 +333,41 @@ def add_owner(key: str, text: str) -> dict:
     return {"entry": entry, "verdict": "active"}
 
 
+def add_team_brief(key: str, text: str, evidence: str = "") -> dict:
+    """Team-brief entry (R48): ACTIVE owner-evidence, like add_owner
+    but source-tagged "team-brief" with the brief item's source line
+    as evidence. Supersedes any live entry for the same key (the
+    brief item id), audited. Secret scan applies as everywhere."""
+    key = (key or "").strip().lower()
+    if not _KEY_RE.match(key):
+        raise MemoryGateError(
+            "key must be a short slug (a-z, 0-9, dash, underscore)")
+    text = (text or "").strip()
+    if not text or len(text) > _TEXT_MAX:
+        raise MemoryGateError(f"text must be 1..{_TEXT_MAX} chars")
+    from memory import contains_secret
+    if contains_secret(text) or contains_secret(evidence or ""):
+        raise MemoryGateError(
+            "text contains a credential-shaped secret — refused")
+    entries = _expire(_load_entries())
+    for e in entries:
+        if e.get("key") == key and e.get("status") in (
+                "active", "quarantine"):
+            e["status"] = "superseded"
+            _audit("superseded", key, id=e.get("id", ""),
+                   by="team-brief")
+    entry = {
+        "id": _entry_id(key, text), "key": key, "text": text,
+        "tier": "owner", "evidence": (evidence or "")[:1000],
+        "status": "active", "reason": "team-brief import",
+        "source": "team-brief", "ts": _now(), "expires": None,
+    }
+    entries.append(entry)
+    _save_entries(entries)
+    _audit("team_brief_import", key, id=entry["id"])
+    return {"entry": entry, "verdict": "active"}
+
+
 def promote(entry_id: str, reason: str = "") -> dict:
     """Promote a quarantined entry to active (R45 habit learning:
     quarantine served with the pattern still observed, or owner

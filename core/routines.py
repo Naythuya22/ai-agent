@@ -387,6 +387,15 @@ def compose_prompt(kind: str, now: datetime) -> str:
         f"Compose the spoken Burmese line for this moment."
     )
     if kind == "wake":
+        # R48 team-brief auto-pull piggybacks wake compose, in a
+        # background thread (once/day, explicit URL only) so the
+        # wake voice never waits on the network.
+        try:
+            from core import team_brief
+            team_brief.maybe_auto_sync_async()
+        except Exception:
+            log.exception("team-brief auto-sync hook failed; "
+                          "wake line only")
         # R43 proactive noticing piggybacks this compose call.
         try:
             from core import noticing
