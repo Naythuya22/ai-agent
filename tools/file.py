@@ -250,6 +250,11 @@ def write_file(path: str, content: str) -> str:
             note = "\nBackup saved at: " + create_backup(str(p))
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(content, encoding="utf-8")
+        try:  # R46 write+run guard bookkeeping
+            from core import judgment
+            judgment.record_written(p)
+        except Exception:
+            pass
         return f"Wrote {len(content)} chars to {path}" + note
     except PermissionError:
         return f"Error: permission denied: {path}"

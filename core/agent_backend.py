@@ -102,15 +102,11 @@ MODELS: dict = {
 # Tools that must run serially even if the model asks in one batch.
 # Read-only tools are safe to parallelize; anything that mutates
 # the filesystem or runs arbitrary code is not.
-SERIAL_ONLY_TOOLS = frozenset({
-    "write_file", "run_python",
-    # Delegation fans out to its own workers; running it inside a parallel
-    # tool batch would multiply workers unpredictably.
-    "delegate_task", "delegate_tasks",
-    # The contractor lane runs a minutes-long child process and mutates
-    # the live tree on apply; never in a parallel batch.
-    "delegate_code", "delegate_apply", "delegate_discard",
-})
+# R46: risk tiers live in core/judgment.py (read / write / danger).
+# Parallel batches are read-tier only — delete, speak, screen_look,
+# set_alarm, set_routine etc. are serial by construction now.
+from core.judgment import serial_only as _serial_only
+SERIAL_ONLY_TOOLS = _serial_only()
 
 
 def cost_per_1k(provider: str, model: str) -> float | None:
@@ -3038,8 +3034,8 @@ class AgentBackend:
     # ---------- parallel tools ----------
     def tools_are_parallel_safe(self, names):
         """True when a batch of tool names can run concurrently."""
-        return (len(names) > 1
-                and not any(n in SERIAL_ONLY_TOOLS for n in names))
+        from core.judgment import parallel_safe
+        return parallel_safe(names)
 
     def run_tools_parallel(self, calls, *,
                             executor=None, timeout=30.0):

@@ -262,10 +262,44 @@ def memory_digest() -> str:
     return "မှတ်ထားတာတွေ:\n" + "\n".join(f"- {t[:160]}" for t in texts)
 
 
+def _importance(line: str, now: datetime) -> int:
+    """R46 importance weight: deadline > money > convenience.
+    Debt lines with a due date inside 7 days rank first; then other
+    debts/payable, month totals, goals, recent entries, memory."""
+    import re
+    if line.startswith("အကြွေး"):
+        m = re.search(r"ပေးရမည့်ရက် (\d{4}-\d{2}-\d{2})", line)
+        if m:
+            try:
+                due = datetime.fromisoformat(m.group(1)).date()
+                days = (due - now.date()).days
+                if days < 0:
+                    return 100          # overdue
+                if days <= 7:
+                    return 90 - days    # due soon
+                return 60
+            except Exception:
+                return 60
+        return 65
+    if line.startswith("ငွေစာရင်း"):
+        return 70
+    if line.startswith("ဒီလ"):
+        return 50
+    if line.startswith("ပန်းတိုင်"):
+        return 40
+    if line.startswith("စာရင်း"):
+        return 30
+    return 10
+
+
 def build_digest(now: datetime) -> str:
-    parts = [finance_digest(now), memory_digest()]
-    digest = "\n".join(p for p in parts if p)
-    return digest[:DIGEST_MAX_CHARS]
+    """Digest ordered by importance BEFORE truncation, so the cap
+    can never silently drop the most important line (R46)."""
+    lines = []
+    for part in (finance_digest(now), memory_digest()):
+        lines.extend(ln for ln in part.splitlines() if ln.strip())
+    lines.sort(key=lambda ln: -_importance(ln, now))
+    return "\n".join(lines)[:DIGEST_MAX_CHARS]
 
 
 def prompt_block(now: datetime) -> str:
@@ -305,7 +339,9 @@ def prompt_block(now: datetime) -> str:
         f"'{MARKER}' citing the actual numbers/dates from the data "
         "(evidence, never invented). If nothing is genuinely worth "
         "saying, add NOTHING extra — silence is correct and "
-        "preferred over filler. Never repeat a past noticing. "
+        "preferred over filler. Choose by importance: deadline "
+        "first, then money at risk, then convenience. Never repeat "
+        "a past noticing. "
         "This is at most once a day.\n"
         f"Data digest:\n{digest}{past_text}"
     ) + habit_block

@@ -79,7 +79,12 @@ def habit_delete(match: str) -> str:
     Use when KoHtet says "အဲဒီ အလေ့အထ ဖျက်" / it is wrong and
     should be forgotten. match = part of its text.
     """
-    from core import habits
+    from core import habits, judgment
+    refusal = judgment.request_or_verify(
+        "habit_delete", {"match": match},
+        f"'{match}' အလေ့အထကို ဖျက်မလား?")
+    if refusal:
+        return refusal
     removed = habits.delete(match)
     if not removed:
         return "အဲဒီ အလေ့အထ မတွေ့ဘူး အကို။"

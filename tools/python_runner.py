@@ -157,6 +157,15 @@ def run_python(path: str, timeout: int = TIMEOUT_SEC) -> str:
     target = _resolve(path, root)
     if isinstance(target, str):
         return target
+    # R46 write+run guard: a file written this session needs an
+    # owner word before it runs.
+    try:
+        from core import judgment
+        refusal = judgment.run_guard(target)
+        if refusal:
+            return refusal
+    except Exception:
+        pass
 
     try:
         timeout = _clamp_timeout(timeout)

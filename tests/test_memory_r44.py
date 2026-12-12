@@ -120,6 +120,10 @@ class ForgetAllStores(R44Base):
     def test_forget_identity_only_when_explicit(self):
         self.mem.set_identity("rule_y", "walrus rule")
         self.assertEqual(M.memory_forget("walrus"), "no matches")
+        # R46: identity forget asks first (machine confirm)
+        ask = M.memory_forget("walrus", include_identity=True)
+        self.assertIn("အတည်ပြုချက်", ask)
+        memorygate.record_evidence("owner", "အတည်ပြုတယ် ဖျက်ပါ")
         out = M.memory_forget("walrus", include_identity=True)
         self.assertIn("identity:", out)
         self.assertNotIn("rule_y",

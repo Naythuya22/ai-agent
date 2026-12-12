@@ -161,6 +161,13 @@ class DeleteTests(unittest.TestCase):
                 bad2 = run_tool(finance.finance_delete, 42, 1)
                 self.assertTrue(bad2.startswith("Error:"))  # amount mismatch
                 self.assertFalse(inbox.exists())
+                # R46: no confirm token yet -> refused
+                refused = run_tool(finance.finance_delete, 42, 30000)
+                self.assertTrue(refused.startswith("Error:"))
+                # card shown (token issued), owner taps ဖျက်မည်
+                run_tool(finance.finance_delete_last)
+                from core import memorygate as _mg
+                _mg.record_evidence("owner", "ဟုတ်ကဲ့ ဖျက်ပါ")
                 ok = run_tool(finance.finance_delete, 42, 30000)
             finally:
                 del os.environ["FINANCE_INBOX_DIR"]

@@ -134,6 +134,11 @@ class Habits(unittest.TestCase):
         self.assertEqual(len(ALL_TOOLS), 52)
         from tools.habit_tools import habit_list, habit_delete
         self.assertIn(PATTERN, habit_list())
+        # R46: habit_delete asks first (machine confirm)
+        ask = habit_delete("ဈေးဝယ်")
+        self.assertIn("အတည်ပြုချက်", ask)
+        from core import memorygate as _mg
+        _mg.record_evidence("owner", "အတည်ပြုတယ် ဖျက်ပါ")
         habit_delete("ဈေးဝယ်")
         self.assertEqual(habits.list_habits(), [])
 

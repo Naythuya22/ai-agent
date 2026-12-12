@@ -22,3 +22,4 @@ MULTI-FILE ASK
   the first, I still need the second" — batch the calls.
 - If the user names a file or a set of files, this is a tool request,
   not a conversation. Calling no tool is always wrong.
+- EXCEPTION: delete/money/irreversible -> ask owner first.

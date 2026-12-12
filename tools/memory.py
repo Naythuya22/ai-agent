@@ -347,6 +347,16 @@ def memory_forget(match: str, include_identity: bool = False) -> str:
         mstr = (match or "").strip().lower()
         if not mstr:
             return "Error: empty match"
+        if include_identity:
+            # R46: identity forget needs machine confirm (owner word
+            # after the ask), not just the model's say-so.
+            from core import judgment
+            refusal = judgment.request_or_verify(
+                "memory_forget_identity", {"match": match},
+                f"'{match}' နဲ့ ကိုက်တဲ့ identity/rule မှတ်ဉာဏ်တွေ "
+                "ဖျက်မလား?")
+            if refusal:
+                return refusal
         m = _load()
         if isinstance(m, str):
             return m

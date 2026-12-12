@@ -282,6 +282,15 @@ def finance_delete_last() -> str:
     question = (f"ညီ ထည့်ထားတဲ့ နောက်ဆုံး စာရင်း ဖျက်မလား?\n"
                 f"{when} · {label} · {sign}{_kyat(t.get('amount', 0))}"
                 + (f" · {t['note']}" if t.get("note") else ""))
+    # R46: issue the machine confirm token bound to this entry.
+    # finance_delete only proceeds after an owner confirm recorded
+    # AFTER this moment (card tap sends "ဟုတ်ကဲ့ ဖျက်ပါ").
+    try:
+        from core import judgment
+        judgment.issue("finance_delete",
+                       {"tx_id": t.get("id"), "amount": t.get("amount")})
+    except Exception:
+        pass
     note = _emit(lambda a: a.build_confirm_card(question))
     lines = [question,
              f"[tx_id={t.get('id')} amount={t.get('amount')} — "
@@ -315,6 +324,14 @@ def finance_delete(tx_id: int, amount: int) -> str:
         return "Error: ညီ ထည့်တာ မဟုတ်လို့ ဖျက်မရပါ။"
     if t.get("amount") != amount:
         return "Error: ပမာဏ မကိုက်ပါ — finance_delete_last ပြန်ခေါ်ပါ။"
+    # R46 machine confirm: pending token from finance_delete_last +
+    # owner confirm after it was issued. No token = refuse, however
+    # sure the model is.
+    from core import judgment
+    if not judgment.verify("finance_delete",
+                           {"tx_id": tx_id, "amount": amount}):
+        return ("Error: အတည်ပြုချက် မရသေးပါ — finance_delete_last "
+                "နဲ့ ကတ်ပြပြီး အကို ဖျက်မည် နှိပ်မှ ဖျက်ရမယ်။")
     inbox = _inbox_dir()
     if inbox is None:
         return "Error: FinanceBridge inbox မတွေ့ပါ။"
