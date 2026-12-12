@@ -62,7 +62,10 @@ class Noticing(unittest.TestCase):
     def test_one_per_day_dedupe(self):
         self.assertTrue(noticing.record(date(2026, 12, 12), "တစ်ခုခု"))
         self.assertFalse(noticing.record(date(2026, 12, 12), "နောက်တစ်ခု"))
-        self.assertEqual(noticing.prompt_block(self.now), "")
+        # R45: noticing silent today, habit block still rides along
+        block = noticing.prompt_block(self.now)
+        self.assertNotIn("Proactive noticing", block)
+        self.assertIn("Habit learning", block)
 
     def test_off_switch(self):
         noticing.set_enabled(False)

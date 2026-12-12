@@ -333,6 +333,23 @@ def add_owner(key: str, text: str) -> dict:
     return {"entry": entry, "verdict": "active"}
 
 
+def promote(entry_id: str, reason: str = "") -> dict:
+    """Promote a quarantined entry to active (R45 habit learning:
+    quarantine served with the pattern still observed, or owner
+    confirmation in chat). Audited; expiry cleared."""
+    entries = _load_entries()
+    for e in entries:
+        if e.get("id") == entry_id and e.get("status") == "quarantine":
+            e["status"] = "active"
+            e["expires"] = None
+            e["reason"] = reason or "promoted from quarantine"
+            _save_entries(entries)
+            _audit("promoted", e.get("key", "?"), id=entry_id,
+                   reason=e["reason"])
+            return e
+    raise MemoryGateError(f"no quarantined entry with id {entry_id}")
+
+
 def kill(entry_id: str) -> dict:
     entries = _load_entries()
     for e in entries:

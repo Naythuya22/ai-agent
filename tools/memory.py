@@ -332,7 +332,7 @@ def memory_search(query: str) -> str:
 
 def memory_forget(match: str, include_identity: bool = False) -> str:
     """Remove every memory entry whose text contains `match`
-    (case-insensitive), across ALL THREE stores (R44): legacy
+    (case-insensitive), across ALL stores (R44, habits R45): legacy
     facts/topics/projects, evidence-gated entries (plus matching
     evidence-log lines), and the proactive noticing log.
 
@@ -400,6 +400,11 @@ def memory_forget(match: str, include_identity: bool = False) -> str:
         try:
             from core import noticing
             removed += noticing.forget_match(match)
+        except Exception:
+            pass
+        try:
+            from core import habits
+            removed += habits.forget_match(match)
         except Exception:
             pass
         if not removed:

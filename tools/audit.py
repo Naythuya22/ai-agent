@@ -52,6 +52,7 @@ _BASELINE_TOOLS = (
     "screen_look",
     "stt_dict_add", "stt_dict_list", "stt_dict_remove",
     "proactive_toggle", "proactive_feedback",
+    "habit_observe", "habit_list", "habit_confirm", "habit_delete",
 )
 
 try:

@@ -273,11 +273,20 @@ def prompt_block(now: datetime) -> str:
     proactive is off / already said today / no data to look at."""
     if not is_enabled():
         return ""
+    # R45 habit learning rides the same compose call (no extra
+    # token call): active habits + HABIT: observation instruction,
+    # present even when noticing itself stays silent today.
+    try:
+        from core import habits
+        habit_block = habits.prompt_block(now.date())
+    except Exception:
+        log.exception("habit prompt block failed")
+        habit_block = ""
     if said_on(now.date()):
-        return ""
+        return habit_block
     digest = build_digest(now)
     if not digest:
-        return ""
+        return habit_block
     past = entries()[-7:]
     past_lines = []
     for e in past:
@@ -299,4 +308,4 @@ def prompt_block(now: datetime) -> str:
         "preferred over filler. Never repeat a past noticing. "
         "This is at most once a day.\n"
         f"Data digest:\n{digest}{past_text}"
-    )
+    ) + habit_block

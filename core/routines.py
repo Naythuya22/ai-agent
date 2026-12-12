@@ -443,7 +443,16 @@ def compose_line(kind: str, now: datetime | None = None,
                 f"compose exceeded {COMPOSE_TIMEOUT_S:.0f}s bound")
         # Wake line may carry one noticing paragraph (R43).
         limit = 700 if kind == "wake" else COMPOSE_MAX_CHARS
-        text = trim_spoken(getattr(step, "text", "") or "", limit)
+        raw = getattr(step, "text", "") or ""
+        if kind == "wake":
+            # R45: a trailing HABIT: line is an observation for the
+            # habit store, never spoken aloud.
+            try:
+                from core import habits
+                raw = habits.extract_and_record(raw, day=now.date())
+            except Exception:
+                log.exception("habit extract failed; line kept")
+        text = trim_spoken(raw, limit)
         if text:
             if kind == "wake":
                 try:
