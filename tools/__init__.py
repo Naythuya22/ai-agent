@@ -18,7 +18,6 @@ from tools.memory import (
     memory_read, memory_write, memory_search, memory_forget,
 )
 from tools.audit import self_audit, capability_list
-from tools.video import ALL_TOOLS as VIDEO_TOOLS
 from tools.skills_agent import (
     ALL_TOOLS as SKILL_TOOLS,
     propose_skill,
@@ -48,7 +47,6 @@ ALL_TOOLS = (
     + [smart_search]
     + [memory_read, memory_write, memory_search, memory_forget]
     + [self_audit, capability_list]
-    + list(VIDEO_TOOLS)
     + list(SKILL_TOOLS)
     + list(MEMORY_TOOLS)
     + list(AGENT_TOOLS)

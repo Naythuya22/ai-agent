@@ -40,7 +40,6 @@ _BASELINE_TOOLS = (
     "web_search", "web_fetch", "smart_search",
     "memory_read", "memory_write", "memory_search", "memory_forget",
     "self_audit", "capability_list",
-    "prepare_video", "video_status", "import_video",
     "propose_skill", "use_skill", "skill_outcome",
     "propose_memory", "list_memory",
     "delegate_task", "delegate_tasks",

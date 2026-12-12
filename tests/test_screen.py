@@ -213,10 +213,10 @@ class TestTool(unittest.TestCase):
     def test_registered_as_tool_43(self):  # count updated R42
         from tools import ALL_TOOLS
         from tools.audit import _BASELINE_TOOLS
-        self.assertEqual(len(ALL_TOOLS), 52)
+        self.assertEqual(len(ALL_TOOLS), 49)
         self.assertIn("screen_look", [t.__name__ for t in ALL_TOOLS])
         self.assertIn("screen_look", _BASELINE_TOOLS)
-        self.assertEqual(len(_BASELINE_TOOLS), 52)
+        self.assertEqual(len(_BASELINE_TOOLS), 49)
 
 
 def backend_with_vision(providers):
