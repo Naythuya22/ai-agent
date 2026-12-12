@@ -441,6 +441,102 @@ def _capability_nudge() -> str:
     )
 
 
+# Release 35.1: repetition-degeneration guard. Device-proven 2026-12-10:
+# asked to check his own state, a lightweight cloud model produced ~80
+# short cycling lines in ONE reply ("စစ်ပေးမယ် / ဟုတ် ကိုကြီး / စစ်မယ် /
+# စစ်နေတယ် / ...") and never called a tool or answered. Every harness
+# loop is already capped (capability nudge once per turn, verify rounds
+# bounded, step budget) — the repetition lives inside a single
+# generation, so only a final-text check can catch it. Storing the wall
+# would also poison future context, so the guard runs before the
+# assistant message is appended. Thresholds are deliberately
+# conservative: a legit list, a code block, or a refrain repeated a few
+# times must never trip it.
+_REPETITION_MIN_LINES = 12        # prose lines before judging at all
+_REPETITION_TOP_COUNT = 10        # one line this often = degenerate
+_REPETITION_SHARE_LINES = 15      # share rule needs at least this many
+_REPETITION_SHARE = 0.70          # ...of which this share is repeated
+_REPETITION_REPEAT_MIN = 3        # a line counts as repeated at >= 3
+_REPETITION_KEEP_LINES = 6        # prose lines kept when truncating
+
+_REPETITION_NOTICE = (
+    "⚠️ အဖြေက တူညီတဲ့ စာကြောင်းတွေကို ထပ်ခါထပ်ခါ ပြောနေလို့ "
+    "ဒီနေရာမှာ ရပ်လိုက်ပါတယ်။ tool မခေါ်မိဘဲ လည်နေတာပါ။ "
+    "ပြန်မေးပေးပါ — ဒါမှမဟုတ် ခေါ်စေချင်တဲ့ tool နာမည်ကို "
+    "တိုက်ရိုက် ပြောပေးပါ။"
+)
+
+
+def _prose_lines(text: str) -> list:
+    """Normalised non-empty lines outside fenced code blocks.
+
+    Code repeats itself legitimately (braces, blank separators, table
+    rows), so fenced blocks never count toward degeneration.
+    """
+    lines = []
+    in_fence = False
+    for raw in str(text or "").splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if in_fence or not stripped:
+            continue
+        lines.append(" ".join(stripped.split()))
+    return lines
+
+
+def _is_degenerate_repetition(text: str) -> bool:
+    """True when a reply is a repetition loop, not an answer."""
+    lines = _prose_lines(text)
+    if len(lines) < _REPETITION_MIN_LINES:
+        return False
+    counts = {}
+    for line in lines:
+        counts[line] = counts.get(line, 0) + 1
+    if max(counts.values()) >= _REPETITION_TOP_COUNT:
+        return True
+    if len(lines) >= _REPETITION_SHARE_LINES:
+        repeated = sum(c for c in counts.values()
+                       if c >= _REPETITION_REPEAT_MIN)
+        if repeated / len(lines) >= _REPETITION_SHARE:
+            return True
+    return False
+
+
+def _truncate_degenerate(text: str) -> str:
+    """The reply up to the first few prose lines, before the loop.
+
+    Whatever real content preceded the degeneration is kept; the wall
+    itself is dropped so it never enters the stored transcript.
+    """
+    kept = []
+    in_fence = False
+    prose = 0
+    for raw in str(text or "").splitlines():
+        stripped = raw.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            kept.append(raw)
+            continue
+        if not in_fence and stripped:
+            prose += 1
+            if prose > _REPETITION_KEEP_LINES:
+                break
+        kept.append(raw)
+    return "\n".join(kept).rstrip()
+
+
+def _repetition_nudge() -> str:
+    """Injected when the final text degenerated into a repetition loop."""
+    return (
+        "\n\n[SYSTEM REMINDER — read this before answering]\n"
+        "Your previous reply repeated the same short line many times "
+        "without answering. Call the needed tool now, or answer "
+        "directly in full sentences. Do not repeat yourself."
+    )
+
+
 def _decide_verify(reply: str, candidate: str) -> tuple:
     """``(verdict, value)`` from the reviewer's raw reply.
 
@@ -1124,6 +1220,17 @@ class AgentMode:
         if not isinstance(tool_args, dict):
             self._turn_errors += 1  # Batch 3.2b
             return f"Error: args must be dict, got {type(tool_args).__name__}"
+
+        # R46 judgment gate: risk tiers + confirm tokens, machine-
+        # enforced before any tool runs (core/judgment.py).
+        try:
+            from core import judgment as _judgment
+            _refusal = _judgment.check_tool(tool_name, tool_args)
+        except Exception:
+            _refusal = None
+        if _refusal:
+            self._turn_errors += 1
+            return self._guard_result(tool_name, _refusal)
 
         # Delegation runs through this turn's backend, not as a plain tool
         # call, and is never cached (its result depends on live work).
@@ -2696,6 +2803,13 @@ class AgentMode:
                 # like the verify skip above).
                 final_text = self._quality_retry(
                     be, final_text, _step, answerer=step.provider or "")
+        if not exhausted:
+            # Release 35.1: a repetition loop inside one generation is
+            # invisible to every capped harness loop; catch it here so
+            # neither the user nor the stored transcript gets the wall.
+            # (Exhausted turns carry the generated budget notice and
+            # have no step budget left for a retry.)
+            final_text = self._repetition_guard(final_text, _step)
         self._messages.append({"role": "assistant", "text": final_text,
                                "reasoning": step.reasoning})
         # A cloud turn's history is summarized by this same backend
@@ -2858,6 +2972,66 @@ class AgentMode:
         log.info("quality retry also failed the gate (score %.2f) — "
                  "keeping the better of the two", score2)
         return cand if score2 > score else final_text
+
+    def _repetition_guard(self, final_text: str, step_fn) -> str:
+        """Release 35.1: one retry when the final text is a loop.
+
+        Runs after verify and the quality retry, before the assistant
+        message is appended — so what returns here is both what the
+        user reads and what the transcript stores; the degenerate wall
+        never enters either. The retry mirrors the verify MISSING
+        round: a SYSTEM REMINDER nudge (the degenerate text itself is
+        not in the transcript, so the model is told what happened
+        rather than shown it), one step with tools enabled, tool calls
+        executed and read back with one more step. A clean retry wins;
+        an empty or still-degenerate retry truncates the original to
+        its first few prose lines plus an honest Burmese notice.
+        Never raises: any guard failure leaves ``final_text`` unchanged.
+        """
+        try:
+            if not final_text or not _is_degenerate_repetition(final_text):
+                return final_text
+        except Exception:
+            return final_text
+        log.warning("repetition guard: degenerate final text "
+                    "(%d prose lines) — one retry",
+                    len(_prose_lines(final_text)))
+        try:
+            self._messages.append({"role": "user",
+                                   "text": _repetition_nudge()})
+            step = step_fn()
+            cand = (getattr(step, "text", "") or "").strip()
+            if getattr(step, "tool_calls", None):
+                for tc in step.tool_calls:
+                    fn_info = (tc.get("function", {})
+                               if isinstance(tc, dict) else {})
+                    name = fn_info.get("name", "")
+                    args = fn_info.get("arguments", {}) or {}
+                    # Same message shape as the main loop, or the
+                    # transcript would carry a tool_result with no
+                    # tool_call and the trimmer would drop it as an
+                    # orphan.
+                    self._messages.append(
+                        {"role": "tool_call", "tool": name, "args": args,
+                         "reasoning": step.reasoning,
+                         "thought_signature": (
+                             tc.get("thought_signature")
+                             if isinstance(tc, dict) else None)})
+                    result = self._execute_tool(name, args)
+                    self._messages.append({"role": "tool_result",
+                                           "tool": name, "text": result})
+                # The tool evidence only helps if the model reads it.
+                step = step_fn()
+                cand = (getattr(step, "text", "") or "").strip()
+            if cand and not _is_degenerate_repetition(cand):
+                log.info("repetition guard: retry produced a clean answer")
+                return cand
+            log.info("repetition guard: retry empty or still "
+                     "degenerate — truncating")
+        except Exception as e:
+            log.info("repetition guard retry failed (%s: %s) — "
+                     "truncating", type(e).__name__, e)
+        return _truncate_degenerate(final_text) + "\n\n" + _REPETITION_NOTICE
 
     def _local_code_repair(self, final_text: str) -> str:
         """Release 31: one syntax repair attempt for a local code reply.
@@ -3261,6 +3435,19 @@ class AgentMode:
                     final_text = self._quality_retry(
                         be, final_text, _step,
                         answerer=getattr(self, "_stream_provider", ""))
+                if be is not None and not getattr(
+                        self, "_stream_budget_exhausted", False):
+                    # Release 35.1: same repetition guard as
+                    # _handle_cloud. The deltas already flowed, but
+                    # the ("end", ...) frame below REPLACES the
+                    # streamed buffer in the UI (done -> end), so
+                    # the guarded text is the user's final view as
+                    # well as what the transcript stores. The retry
+                    # is a plain non-stream step, exactly like the
+                    # verify/quality rounds above — no SSE framing
+                    # changes. Exhausted turns carry the generated
+                    # budget notice and are skipped, as there.
+                    final_text = self._repetition_guard(final_text, _step)
                 # Sanitize + commit, the mechanism _handle_cloud uses at L744-747:
                 # tool output was already banner-ed and redacted inside
                 # _execute_tool/_guard_result on the way in, so there is nothing
@@ -3284,6 +3471,19 @@ class AgentMode:
                 # verify pass is deliberately skipped — no client is left to
                 # correct, and the reviewer would spend a provider call on it.
                 # mirrors _handle_cloud at L744 — keep in sync on any change
+                # Release 35.1: a disconnect mid-wall must not store
+                # the wall either. No retry here — the client is
+                # gone and a generator closing on GeneratorExit must
+                # not spend a provider call — truncate + notice only.
+                try:
+                    if partial and _is_degenerate_repetition(partial):
+                        log.warning("repetition guard: degenerate "
+                                    "partial on disconnect — "
+                                    "truncating stored text")
+                        partial = (_truncate_degenerate(partial)
+                                   + "\n\n" + _REPETITION_NOTICE)
+                except Exception:
+                    pass
                 self.turns += 1
                 self._messages.append({"role": "assistant", "text": partial,
                                        "reasoning": getattr(
