@@ -1,4 +1,4 @@
-"""Team brief import (R48) — team memory auto-update.
+"""Team brief import (R49) — team memory auto-update.
 
 The team (KoHtet + the other agents) writes a brief file; ညီ imports
 it into gated long-term memory so decisions made elsewhere reach the
@@ -28,11 +28,16 @@ background thread, at most once a day, and ONLY when a URL was
 explicitly configured (env/config file) — the placeholder default
 never causes network traffic. Manual team_brief_sync fetches now;
 on fetch failure (or no URL) it falls back to the local file.
-Public repo raw needs no token. For a private repo, a token from
-env TEAM_BRIEF_TOKEN / GITHUB_TOKEN / GH_TOKEN is sent as a Bearer
-header to GitHub hosts only; it is never hardcoded, logged, or
-stored. The git credential store is deliberately NOT read — its
-tokens are broad and outside this feature's scope.
+Public repo raw needs no token. For a private repo use the GitHub
+API contents endpoint (https://api.github.com/repos/<owner>/<repo>/
+contents/<path>) — raw.githubusercontent.com 404s for fine-grained
+PATs. A token from env TEAM_BRIEF_TOKEN / GITHUB_TOKEN / GH_TOKEN,
+or the TEAM_BRIEF_TOKEN line of ~/.ai-agent/.env (where setup put
+it; env wins), is sent as a Bearer header to GitHub hosts only; it
+is never hardcoded or logged. A configured raw URL is rewritten to
+the API endpoint automatically when a token is present. The git
+credential store is deliberately NOT read — its tokens are broad
+and outside this feature's scope.
 
 Import rules:
 - Each item becomes an ACTIVE owner-evidence memorygate entry
@@ -51,6 +56,8 @@ Import rules:
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -85,8 +92,8 @@ FETCH_TIMEOUT_S = 8
 FETCH_MAX_BYTES = 256 * 1024
 _GITHUB_HOSTS = ("raw.githubusercontent.com", "github.com",
                  "api.github.com")
-_PLACEHOLDER_URL = ("https://raw.githubusercontent.com/"
-                    "Naythuya22/team-brief/main/team-brief.md")
+_PLACEHOLDER_URL = ("https://api.github.com/repos/Naythuya22/"
+                    "team-brief/contents/team-brief.md")
 
 
 def _now() -> str:
@@ -186,6 +193,87 @@ class _SafeRedirect(urllib.request.HTTPRedirectHandler):
         return new
 
 
+def _env_file_token() -> str:
+    """TEAM_BRIEF_TOKEN (or GITHUB_TOKEN/GH_TOKEN) from
+    ~/.ai-agent/.env — setup writes it there, but nothing loads
+    that file into os.environ, so read the one line directly.
+    Never logged. TEAM_BRIEF_ENV_PATH overrides (tests)."""
+    env = os.environ.get("TEAM_BRIEF_ENV_PATH")
+    path = (Path(env).expanduser() if env
+            else Path.home() / ".ai-agent" / ".env")
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ""
+    found = {}
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key = key.strip().removeprefix("export ").strip()
+        if key in ("TEAM_BRIEF_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"):
+            found[key] = value.strip().strip("'\"")
+    for name in ("TEAM_BRIEF_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"):
+        if found.get(name):
+            return found[name]
+    return ""
+
+
+def _token() -> str:
+    for name in ("TEAM_BRIEF_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"):
+        if os.environ.get(name, "").strip():
+            return os.environ[name].strip()
+    return _env_file_token()
+
+
+def _api_url_for_raw(url: str) -> str:
+    """raw.githubusercontent.com/<owner>/<repo>/<ref>/<path> ->
+    api.github.com/repos/<owner>/<repo>/contents/<path>?ref=<ref>.
+    Anything else returns unchanged."""
+    u = urllib.parse.urlsplit(url or "")
+    if u.hostname != "raw.githubusercontent.com":
+        return url
+    parts = [p for p in u.path.split("/") if p]
+    if len(parts) < 4:
+        return url
+    owner, repo, ref = parts[0], parts[1], parts[2]
+    path = "/".join(parts[3:])
+    return (f"https://api.github.com/repos/{owner}/{repo}"
+            f"/contents/{path}?ref={urllib.parse.quote(ref)}")
+
+
+def _decode_body(raw: bytes, url: str) -> str:
+    """Brief text from a response body. The API raw media type
+    returns plain text; if GitHub answers JSON instead (contents
+    object with base64 ``content``), decode that. Plain briefs
+    never start with '{', so JSON detection is unambiguous."""
+    text = raw.decode("utf-8")  # strict: garbage is not a brief
+    if urllib.parse.urlsplit(url).hostname != "api.github.com":
+        return text
+    stripped = text.lstrip()
+    if not stripped.startswith("{"):
+        return text
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return text
+    if not isinstance(data, dict) or "content" not in data:
+        return text
+    content = str(data.get("content") or "")
+    if data.get("encoding") == "base64":
+        try:
+            decoded = base64.b64decode(
+                "".join(content.split()), validate=True)
+        except (binascii.Error, ValueError) as e:
+            raise ValueError("team-brief API content not base64") from e
+        if len(decoded) > FETCH_MAX_BYTES:
+            raise ValueError(
+                f"team-brief over {FETCH_MAX_BYTES} bytes")
+        return decoded.decode("utf-8")
+    return content
+
+
 def fetch_brief(url: str, timeout: float = FETCH_TIMEOUT_S) -> str:
     """GET the brief over https (stdlib urllib, size-capped).
     Raises ValueError/OSError on any problem; callers fall back."""
@@ -194,15 +282,17 @@ def fetch_brief(url: str, timeout: float = FETCH_TIMEOUT_S) -> str:
         raise ValueError("team-brief URL must be https")
     if u.username or u.password:
         raise ValueError("team-brief URL must not embed credentials")
+    token = _token()
+    if token:
+        # Private repo: raw.githubusercontent.com 404s with a
+        # fine-grained PAT; the API contents endpoint works.
+        url = _api_url_for_raw(url)
+        u = urllib.parse.urlsplit(url)
     headers = {"User-Agent": "nyi-team-brief/1",
                "Accept": "text/plain, text/markdown, */*"}
     if u.hostname == "api.github.com":
         headers["Accept"] = "application/vnd.github.raw+json"
-    token = ""
-    for name in ("TEAM_BRIEF_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"):
-        if os.environ.get(name):
-            token = os.environ[name].strip()
-            break
+        headers["X-GitHub-Api-Version"] = "2022-11-28"
     if token and u.hostname in _GITHUB_HOSTS:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, headers=headers)
@@ -211,7 +301,7 @@ def fetch_brief(url: str, timeout: float = FETCH_TIMEOUT_S) -> str:
         raw = resp.read(FETCH_MAX_BYTES + 1)
     if len(raw) > FETCH_MAX_BYTES:
         raise ValueError(f"team-brief over {FETCH_MAX_BYTES} bytes")
-    return raw.decode("utf-8")  # strict: garbage is not a brief
+    return _decode_body(raw, url)
 
 
 def _looks_like_brief(text: str) -> bool:

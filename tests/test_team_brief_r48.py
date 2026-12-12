@@ -293,7 +293,7 @@ class TeamBrief(unittest.TestCase):
         self.assertIn("team_brief_status", names)
         self.assertEqual(judgment.tier("team_brief_sync"), "write")
         self.assertEqual(judgment.tier("team_brief_status"), "read")
-        self.assertEqual(config.VERSION, "1.45.0")
+        self.assertEqual(config.VERSION, "1.46.0")
 
 
 if __name__ == "__main__":

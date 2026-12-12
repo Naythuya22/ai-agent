@@ -15,16 +15,19 @@ from core.log import get_logger
 # this". Bumped once per release; surfaced in Settings → System (via
 # GET /api/settings/agent) so a tester can report exactly what they run.
 # (Data-file versions are separate: Config.DATA_VERSION et al.)
-VERSION = "1.45.0"
+VERSION = "1.46.0"
 
 # Team brief sync (R48): where ညီ pulls team-brief.md from. This is a
 # PLACEHOLDER default — auto-pull runs only when a URL is explicitly
 # configured (env TEAM_BRIEF_URL, or ~/.ai-agent/team-brief-config.json
-# {"url": "..."}; "" there disables fetching). Public repo raw URL
-# needs no token; a private repo uses env TEAM_BRIEF_TOKEN /
-# GITHUB_TOKEN / GH_TOKEN (GitHub hosts only, never logged/stored).
+# {"url": "..."}; "" there disables fetching). Private repo: use
+# the API contents endpoint below (raw.githubusercontent.com 404s
+# with a fine-grained PAT) + token in env TEAM_BRIEF_TOKEN /
+# GITHUB_TOKEN / GH_TOKEN or the TEAM_BRIEF_TOKEN line of
+# ~/.ai-agent/.env (GitHub hosts only, never logged). A configured
+# raw URL is rewritten to the API endpoint when a token is present.
 TEAM_BRIEF_URL_DEFAULT = (
-    "https://raw.githubusercontent.com/Naythuya22/team-brief/main/"
+    "https://api.github.com/repos/Naythuya22/team-brief/contents/"
     "team-brief.md")
 
 # Paths
